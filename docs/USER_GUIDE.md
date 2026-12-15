@@ -30,7 +30,7 @@ This guide shows how to use the console, the web page where all of this happens.
 You need the project installed once (see [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md#2-install)). Then, in PowerShell:
 
 ```powershell
-cd sem-metrology
+cd lattice-pilot
 .\.venv\Scripts\python -m semagent.ui.server
 ```
 

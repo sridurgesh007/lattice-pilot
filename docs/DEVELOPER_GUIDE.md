@@ -50,13 +50,19 @@ The AI agent (Claude) uses the **same functions** as the console's buttons, thro
 
 ## 2. Install
 
-You need **Python 3.11** and **git**.
+You need **Python 3.11** (tested; 3.10 or later should work) and **git**.
 
 ```powershell
-cd sem-metrology
+git clone https://github.com/sridurgesh007/lattice-pilot.git
+cd lattice-pilot
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[dev,twin]"
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m pip install -e . --no-deps
 ```
+
+On macOS or Linux, use `.venv/bin/python` instead of `.\.venv\Scripts\python` in every command.
+
+`pip install -e ".[dev,twin]"` also works; `requirements.txt` pins the exact versions we tested.
 
 | Extra | Installs |
 |---|---|
