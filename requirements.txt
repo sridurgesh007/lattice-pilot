@@ -1,0 +1,14 @@
+# SEM Agent: console, measuring pipeline and agent. Python 3.11.
+# Install:  python -m pip install -r requirements.txt   (or: python -m pip install -e ".[dev,twin]")
+numpy==2.4.6
+scipy==1.17.1
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+fastapi==0.168.1
+uvicorn==0.57.0
+httpx==0.29.0
+pycocotools==2.0.11
+shapely==2.2.0
+anthropic==2.21.0
+pytest==9.2.0
+semtwin @ git+https://github.com/daguiam/semtwin-hackathon

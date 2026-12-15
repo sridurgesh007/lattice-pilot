@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEM Agent</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>SEM Agent</h1>
+  <p id="where"></p>
+  <p id="busy" role="status"></p>
+  <div class="view" role="group" aria-label="Display">
+    <button id="theme" class="quiet" type="button" title="Dark, dim or light">Theme: dark</button>
+    <button id="size" class="quiet" type="button" title="Text size">Text: normal</button>
+  </div>
+</header>
+<main>
+  <nav class="pane" aria-label="Chats">
+    <button id="newchat" class="primary wide">New chat</button>
+    <ul id="chats"></ul>
+    <h2>Microscope</h2>
+    <div class="stack">
+      <select id="challenge" aria-label="Challenge"></select>
+      <button id="openscored" class="wide">Start scored run</button>
+      <details open>
+        <summary>Practice sandbox</summary>
+        <label>Specimen <select id="specimen"><option>mems</option><option>optics</option><option>cpu</option><option>insect</option><option>dielectric</option><option>tpp</option><option>pic</option><option>resist</option></select></label>
+        <label>Seed <input id="seed" type="number" min="1" max="999999" value="7"></label>
+        <label>Request <input id="sbrief" value="Measure the width of the electrodes."></label>
+        <button id="opensandbox" class="wide">Open sandbox</button>
+      </details>
+      <button id="measure" class="wide">Measure now (no submit)</button>
+      <button id="measuresubmit" class="wide danger">Measure and submit</button>
+    </div>
+    <h2>Tools</h2>
+    <div class="stack">
+      <button id="annotatelatest" class="wide" type="button" disabled title="Draw boxes, polygons and points; SAM outlines; go to a region">Annotate newest picture</button>
+      <label class="file wide button-like">Open your own picture<input id="openpic" type="file" accept="image/png,image/jpeg,image/tiff"></label>
+      <p class="meta" id="toolhint">Run a measurement first: its pictures can then be annotated.</p>
+    </div>
+  </nav>
+
+  <section class="chat" aria-label="Conversation">
+    <div class="chathead row">
+      <div><strong id="chattitle">No chat open</strong> <span id="chatmeta" class="meta"></span></div>
+      <button type="button" id="copychat" class="quiet" disabled>Copy whole chat</button>
+    </div>
+    <ol id="messages" class="pane"><li class="hint">Start a chat, or pick a challenge on the left.</li></ol>
+    <div id="pending"></div>
+    <form id="composer">
+      <div id="chips">
+        <button type="button" data-say="List the challenges and tell me which to start with.">List challenges</button>
+        <button type="button" data-say="Practise this challenge in the sandbox first, then tell me what worked.">Practise first</button>
+        <button type="button" data-say="Look at the problems in this run and suggest one change.">Explain problems</button>
+      </div>
+      <textarea id="text" rows="3" placeholder="Ask Claude. Paste (Ctrl+V) or drop example pictures here. Ctrl+Enter sends." aria-label="Message"></textarea>
+      <div class="row">
+        <label class="file quiet">Attach pictures<input id="file" type="file" accept="image/png,image/jpeg,image/tiff" multiple></label>
+        <span id="editing" hidden>Editing a message · <button type="button" id="canceledit" class="link">cancel</button></span>
+        <button class="primary" id="send">Send</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="pane" aria-label="Run">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="steps" aria-selected="true">Steps</button>
+      <button role="tab" data-tab="runs" aria-selected="false">Runs</button>
+      <button role="tab" data-tab="memory" aria-selected="false">Memory</button>
+    </div>
+    <section id="tab-steps">
+      <div class="row">
+        <label class="check"><input id="keyonly" type="checkbox" checked> Key steps</label>
+        <label class="check"><input id="onlyproblems" type="checkbox"> Problems only</label>
+      </div>
+      <div class="row">
+        <span class="meta">Problems <kbd>[</kbd> <kbd>]</kbd></span>
+        <div class="nav2">
+          <button id="prevproblem" class="quiet" type="button" aria-label="Previous problem">◀ Previous</button>
+          <button id="nextproblem" class="quiet" type="button" aria-label="Next problem">Next ▶</button>
+        </div>
+      </div>
+      <ol id="steps"></ol>
+      <article id="detail" hidden tabindex="-1"></article>
+    </section>
+    <section id="tab-runs" hidden><ol id="runs"></ol></section>
+    <section id="tab-memory" hidden></section>
+  </aside>
+</main>
+<dialog id="annot" aria-labelledby="atitle">
+  <div class="annot">
+    <div class="atools" role="toolbar" aria-label="Drawing tools">
+      <h2 id="atitle">Annotate</h2>
+      <button type="button" data-tool="look" aria-pressed="true">Look <kbd>V</kbd></button>
+      <button type="button" data-tool="box" aria-pressed="false">Box <kbd>B</kbd></button>
+      <button type="button" data-tool="polygon" aria-pressed="false">Polygon <kbd>P</kbd></button>
+      <button type="button" data-tool="include" aria-pressed="false">+ Include <kbd>I</kbd></button>
+      <button type="button" data-tool="exclude" aria-pressed="false">− Exclude <kbd>X</kbd></button>
+      <label>Label <input id="alabel" value="feature" maxlength="80"></label>
+      <button type="button" id="asam" class="primary">Find outline <kbd>F</kbd></button>
+      <button type="button" id="aclassic" class="quiet">Classical outline</button>
+      <button type="button" id="aclear" class="quiet">Clear points</button>
+      <label class="check"><input id="ashowrej" type="checkbox"> Show rejected</label>
+      <button type="button" id="alatest" class="quiet" hidden>Newest picture ▶</button>
+      <button type="button" id="aclose" class="quiet">Close <kbd>Esc</kbd></button>
+    </div>
+    <div class="acanvas">
+      <svg id="asvg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Picture with annotations">
+        <image id="aimg" x="0" y="0"/><g id="alayer"></g><g id="adraft"></g>
+      </svg>
+      <p id="ahint" class="meta" aria-live="polite"></p>
+      <ul class="legend" aria-label="Legend">
+        <li><span class="sw user"></span> you</li><li><span class="sw agent"></span> agent (dashed)</li>
+        <li><span class="sw sam"></span> SAM or code (dotted)</li><li><span class="sw accepted"></span> accepted (thick)</li>
+      </ul>
+    </div>
+    <div class="aside pane">
+      <h3>On this picture</h3>
+      <p class="meta" id="asel">Click an item to use it as a prompt.</p>
+      <ol id="alist"></ol>
+      <p class="meta" id="asam-status"></p>
+    </div>
+  </div>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

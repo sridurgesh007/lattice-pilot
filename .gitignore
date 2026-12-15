@@ -1,0 +1,18 @@
+# keys and local settings: never commit
+.env
+*.token
+*.key
+local.toml
+# runs, pictures and the database
+data/
+runs/
+*.sqlite
+*.db
+# build
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.pytest_tmp/
+models/
+.venv-sam/

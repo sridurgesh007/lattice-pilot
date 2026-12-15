@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "semagent"
+version = "0.1.0"
+description = "An agent that measures structures on the Virtual SEM, with tracked steps and memory"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.9", "pillow>=10", "fastapi", "uvicorn", "httpx", "pycocotools>=2.0.8", "shapely>=2.0"]
+
+[project.optional-dependencies]
+agent = ["anthropic"]
+twin = ["semtwin @ git+https://github.com/daguiam/semtwin-hackathon"]
+dev = ["pytest>=8", "anthropic"]
+
+[tool.setuptools.packages.find]
+include = ["semagent*"]
+
+[tool.setuptools.package-data]
+semagent = ["ui/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest_tmp"
+filterwarnings = ["ignore:__array__ implementation doesn't accept a copy keyword:DeprecationWarning:pycocotools"]
