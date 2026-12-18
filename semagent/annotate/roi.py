@@ -12,14 +12,16 @@ MIN_SOURCE_PX = 24        # a region narrower than this in the source picture ca
 CLEAR_MARGIN = 0.08       # the best match must beat the runner-up (a different place) by this much
 
 
-def plan_view(bbox_px, src_w: int, src_h: int, src_px: float, src_stage: dict, fill: float) -> dict:
+def plan_view(bbox_px, src_w: int, src_h: int, src_px: float, src_stage: dict, fill: float, session=None) -> dict:
     """Stage position and magnification that put the region in the middle, filling `fill` of the view."""
     x, y, w, h = bbox_px
     u, v = x + w / 2, y + h / 2
     width_m, height_m = w * src_px, h * src_px
     hfw = max(width_m / fill, height_m / fill * src_w / src_h)
     mag = float(np.clip(0.127 / hfw, MIN_MAG, MAX_MAG))
-    return {"stageX": src_stage["x"] - (u - src_w / 2) * src_px, "stageY": src_stage["y"] - (v - src_h / 2) * src_px,
+    from ..pipeline.motion import to_stage
+    dx, dy = to_stage(session, u - src_w / 2, v - src_h / 2, src_px)
+    return {"stageX": src_stage["x"] + dx, "stageY": src_stage["y"] + dy,
             "mag": mag, "size_m": [width_m, height_m], "centre_px": [u, v]}
 
 

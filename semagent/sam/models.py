@@ -1,5 +1,9 @@
-"""Versions of SAM's mask decoder: train a candidate from masks a person accepted, test it on pictures it never saw,
-and let a person switch to it or back. The agent may ask for training; only a person decides what is used.
+"""Versions of SAM's mask decoder: train a candidate from accepted masks, test it on pictures it never saw, and switch.
+
+The agent may accept outlines, train and switch too, with two guards against SAM learning its own mistakes:
+- the held-out test uses outlines a person accepted whenever any exist, so a candidate is judged against people;
+- the agent may switch only to a candidate whose held-out test says "switch". It may always switch back to the original.
+Every training set records how many outlines the agent accepted itself.
 """
 from __future__ import annotations
 
@@ -37,9 +41,11 @@ class ModelRegistry:
         return self.store.one("SELECT * FROM models WHERE status='active'")
 
     def _examples(self) -> list[dict]:
-        return self.store.rows("SELECT a.id, a.kind, a.geometry, a.source, a.image, a.run, i.path, i.width, i.height, a.created "
+        return self.store.rows("SELECT a.id, a.kind, a.geometry, a.source, a.image, a.run, i.path, i.width, i.height, a.created, "
+                               "COALESCE(a.decided_by, 'user') AS decided_by "
                                "FROM annotations a JOIN images i ON i.id=a.image "
-                               "WHERE a.status='accepted' AND a.kind IN ('mask','polygon') ORDER BY a.created")
+                               "WHERE a.status='accepted' AND a.kind IN ('mask','polygon') AND a.run IS NOT NULL "
+                               "ORDER BY a.created")      # outlines on a person's own pictures have no run to hold out
 
     def readiness(self) -> dict:
         ex = self._examples()
@@ -70,7 +76,9 @@ class ModelRegistry:
             raise ValueError(f"already training {self.training}")
         ex = self._examples()
         groups = sorted({e["run"] for e in ex}, key=lambda r: max(e["created"] for e in ex if e["run"] == r))
-        held = [groups[-1]]                       # the newest run is the test: it was not seen in training
+        # The test run: the newest run with outlines a person accepted, else the newest run. It is never trained on.
+        by_person = [r for r in groups if any(e["run"] == r and e["decided_by"] == "user" for e in ex)]
+        held = [(by_person or groups)[-1]]
         mid = new_id("mdl")
         out = self.folder / mid
         (out / "masks").mkdir(parents=True, exist_ok=True)
@@ -83,7 +91,7 @@ class ModelRegistry:
             items.append({"image": e["path"], "mask": str(p), "group": e["run"], "annotation": e["id"], "prompt": self._prompt_box(e)})
         (out / "manifest.json").write_text(json.dumps({"items": items, "held": held}, indent=1))
         with self.store.tx() as db:
-            db.execute("INSERT INTO models VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO models(id,kind,base,path,status,trained_on,held_out,report,reason,created,decided) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                        (mid, "sam2-mask-decoder", MODEL_NAME, str(out / "decoder.pt"), "training",
                         json.dumps([i["annotation"] for i in items if i["group"] not in held]),
                         json.dumps([i["annotation"] for i in items if i["group"] in held]), None, reason[:300], time.time(), None))
@@ -110,8 +118,29 @@ class ModelRegistry:
         t.start()
         if wait:
             t.join()
-        return {"model": mid, "status": "training", "train_outlines": sum(i["group"] not in held for i in items),
+        agent_n = sum(e["decided_by"] == "agent" and e["run"] not in held for e in ex)
+        return {"model": mid, "status": "training", "agent_accepted_in_training": agent_n,
+                "held_out_checked_by": "a person" if by_person else "the agent only (no person-accepted outlines yet)", "train_outlines": sum(i["group"] not in held for i in items),
                 "held_out_outlines": sum(i["group"] in held for i in items), "held_out_runs": held}
+
+    NEW_FOR_RETRAIN = 6        # accepted outlines added since the last version, before training again by itself
+
+    def maybe_train(self, reason: str, scored_open: bool = False) -> dict:
+        """Train by itself when there is enough new accepted material: never during a scored run, never twice at once."""
+        if scored_open:
+            return {"started": False, "why": "a scored run is open: training waits"}
+        if self.training:
+            return {"started": False, "why": f"already training {self.training}"}
+        ready = self.readiness()
+        if not ready["ready"]:
+            return {"started": False, "why": ready["why"]}
+        last = self.store.one("SELECT created FROM models ORDER BY created DESC LIMIT 1")
+        new = sum(1 for e in self._examples() if not last or e["created"] > last["created"])
+        if last and new < self.NEW_FOR_RETRAIN:
+            return {"started": False, "why": f"{new} new accepted outlines since the last version, need {self.NEW_FOR_RETRAIN}"}
+        if not self.seg.worker.installed():
+            return {"started": False, "why": "SAM is not installed here"}
+        return {"started": True, **self.train("automatic: " + reason)}
 
     def _prompt_box(self, e: dict) -> list[float] | None:
         """The box a person or the agent actually drew for this outline, [x0, y0, x1, y1]: training and testing use the
@@ -124,20 +153,25 @@ class ModelRegistry:
                 return [x, y, x + w, y + h]
         return None
 
-    def activate(self, mid: str) -> dict:
-        """A person's choice. 'original' switches back to the decoder SAM came with."""
+    def activate(self, mid: str, by: str = "user", reason: str = "") -> dict:
+        """Switch the decoder. 'original' switches back to the one SAM came with (always allowed).
+        The agent may switch only to a candidate whose held-out test recommends it."""
         with self.store.tx() as db:
             if mid != "original":
-                r = db.execute("SELECT status, path FROM models WHERE id=?", (mid,)).fetchone()
+                r = db.execute("SELECT status, path, report FROM models WHERE id=?", (mid,)).fetchone()
                 if r is None or r[0] not in ("candidate", "active") or not r[1] or not Path(r[1]).exists():
                     raise ValueError("that version is not a finished candidate")
+                rep = json.loads(r[2]) if r[2] else {}
+                if by == "agent" and rep.get("recommend") != "switch":
+                    raise ValueError("its held-out test did not show an improvement, so the agent may not switch to it")
             db.execute("UPDATE models SET status='candidate' WHERE status='active'")
             if mid != "original":
-                db.execute("UPDATE models SET status='active', decided=? WHERE id=?", (time.time(), mid))
+                db.execute("UPDATE models SET status='active', decided=?, decided_by=? WHERE id=?", (time.time(), by, mid))
         act = self.active()
         self.seg.decoder_path, self.seg.decoder_name = (act["path"], act["id"]) if act else (None, MODEL_NAME)
+        self.tell("model", {"model": mid, "status": "active", "by": by, "reason": reason[:200]})
         self._changed()
-        return {"active": self.seg.decoder_name}
+        return {"active": self.seg.decoder_name, "switched_by": by}
 
     def _changed(self):
         if self.store.on_change:

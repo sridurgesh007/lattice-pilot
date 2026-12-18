@@ -49,6 +49,15 @@ function applyView() {
   setTimeout(done, 300);
   $("theme").textContent = "Theme: " + t; $("size").textContent = "Text: " + s;
 }
+async function serverLoad() {
+  try {
+    const s = await api("/api/server_status");
+    const c = s.capacity;
+    $("load").textContent = !s.live ? "" : c ? `Server: ${c.pages_free}/${c.pages_total} free · ${c.workers_online} worker${c.workers_online === 1 ? "" : "s"}` : "Server status unavailable";
+  } catch { $("load").textContent = ""; }
+}
+serverLoad(); setInterval(serverLoad, 10000);
+$("stop").onclick = () => api("/api/stop", {}).then(() => flash("Stopping after the current microscope call"));
 $("theme").onclick = () => { pref("theme", THEMES[(THEMES.indexOf(pref("theme") || "dark") + 1) % 3]); applyView(); };
 $("size").onclick = () => { pref("size", (pref("size") || "normal") === "normal" ? "large" : "normal"); applyView(); };
 applyView();
@@ -60,8 +69,26 @@ function header() {
   for (const b of ["send", "openscored", "opensandbox"]) $(b).disabled = !!S.busy;
   $("measure").disabled = $("measuresubmit").disabled = !!S.busy || !S.run;
   $("annotatelatest").disabled = !S.latest_image;
+  approvalCard();
+  $("stop").hidden = !S.busy;
   $("toolhint").textContent = S.latest_image ? "Or open any step with a picture and choose “Annotate this picture”."
     : "Run a measurement first: its pictures can then be annotated.";
+}
+
+function approvalCard() {
+  const p = S.pending, box = $("approval");
+  box.hidden = !p;
+  if (!p) { box.replaceChildren(); return; }
+  if (box.dataset.id === p.id) return;
+  box.dataset.id = p.id;
+  const go = (ok) => api(`/api/approvals/${p.id}`, { approve: ok }).then(() => flash(ok ? "Starting the scored run" : "Declined"));
+  box.replaceChildren(
+    el("strong", {}, "The agent asks to start a scored run"),
+    el("div", {}, `${p.title || p.challenge}. One attempt only: its clock starts when you approve.`),
+    el("div", { class: "meta" }, "Plan: " + p.plan),
+    el("div", { class: "row" },
+      el("button", { class: "primary", type: "button", onclick: () => go(true) }, "Approve and start"),
+      el("button", { class: "quiet", type: "button", onclick: () => go(false) }, "Decline")));
 }
 
 /* ---------- chats and messages ---------- */
@@ -120,16 +147,32 @@ async function messages() {
   let act = box.querySelector(".activity");
   if (S.busy && S.activity.length) {
     if (!act) { act = el("li", { class: "activity", "aria-live": "polite" }); box.append(act); }
-    act.replaceChildren(...S.activity.slice(-5).map((a) => el("div", {}, activityLine(a))));
+    act.replaceChildren(...S.activity.slice(-8).map(activityItem));
   } else act?.remove();
   if (!box.children.length) box.append(el("li", { class: "hint" }, "Ask Claude something, or use the buttons on the left."));
   if (stick || rows.length) box.scrollTop = box.scrollHeight;
+}
+const openActivity = new Set();         // lines a person expanded stay expanded across refreshes
+function activityFull(a) {
+  const d = a.data || {};
+  if (a.kind === "tool") return JSON.stringify(d.input, null, 1);
+  if (a.kind === "tool_result") return JSON.stringify(d.answer, null, 1);
+  if (a.kind === "thinking" || a.kind === "assistant_text") return d.text || "";
+  return JSON.stringify(d, null, 1);
+}
+function activityItem(a) {
+  const key = a.kind + JSON.stringify(a.data || {}).slice(0, 120);
+  const box = el("details", { class: "actline" }, el("summary", {}, activityLine(a)), el("pre", {}, activityFull(a)));
+  box.open = openActivity.has(key);
+  box.ontoggle = () => (box.open ? openActivity.add(key) : openActivity.delete(key));
+  return box;
 }
 function activityLine(a) {
   if (a.kind === "tool") return `Claude uses ${a.data.name}`;
   if (a.kind === "tool_result") return `${a.data.name}: ${short(a.data.answer, 120)}`;
   if (a.kind === "measured") return `Measured: ${a.data.value ?? "nothing"} · ${a.data.reason}`;
   if (a.kind === "assistant_text") return `Claude: ${short(a.data.text, 140)}`;
+  if (a.kind === "thinking") return `Claude is thinking: ${short(a.data.text, 160)}`;
   return `${a.kind}: ${short(a.data, 100)}`;
 }
 function edit(m) { editing = m.id; $("text").value = m.text; $("editing").hidden = false; $("text").focus(); }
@@ -201,14 +244,22 @@ function stepNode(s) {
     el("span", {}, el("span", { class: "what" }, `${s.actor} · ${s.name}`), s.reason ? el("span", { class: "why" }, short(s.reason, 110)) : null),
     el("span", { class: "t" }, "#" + s.seq)));
 }
+let viewRun = null;            // a past run opened from the Runs tab; null follows the live run
+function showRun(id) {
+  viewRun = id && id !== S?.run ? id : null;
+  document.querySelector('.tabs button[data-tab="steps"]').click();
+}
 async function steps() {
   const box = $("steps");
-  if (!S.run) { box.replaceChildren(el("li", { class: "hint" }, guide())); run.id = null; return; }
+  const target = viewRun || S.run;
+  $("pastrun").hidden = !viewRun;
+  if (viewRun) $("pastrunlabel").textContent = `Viewing a past run (${viewRun}).`;
+  if (!target) { box.replaceChildren(el("li", { class: "hint" }, guide())); run.id = null; return; }
   const filter = `${$("keyonly").checked}${$("onlyproblems").checked}`;
-  if (run.id !== S.run) { run.id = S.run; run.last = 0; run.all = []; openStep = null; $("detail").hidden = true; box.replaceChildren(); run.filter = ""; }
+  if (run.id !== target) { run.id = target; run.last = 0; run.all = []; openStep = null; $("detail").hidden = true; box.replaceChildren(); run.filter = ""; }
   const stick = nearEnd(box.parentElement.parentElement);
-  const fresh = await api(`/api/runs/${S.run}/steps?after=${run.last}`);
-  if (run.id !== S.run) return;
+  const fresh = await api(`/api/runs/${target}/steps?after=${run.last}`);
+  if (run.id !== target) return;
   run.all.push(...fresh);
   if (fresh.length) run.last = fresh[fresh.length - 1].seq;
   if (run.filter !== filter) { run.filter = filter; box.replaceChildren(...run.all.filter(shown).map(stepNode)); }
@@ -280,7 +331,23 @@ async function runs() {
   $("runs").replaceChildren(...list.map((r) => el("li", { class: "card" },
     el("div", {}, el("span", { class: "tag " + (r.outcome === "success" ? "good" : r.outcome ? "bad" : "warn") }, r.outcome || r.status), ` ${r.kind} · ${r.challenge || r.specimen || ""}`),
     el("div", { class: "meta" }, `${when(r.started)} · ${r.steps} steps · ${r.problems} problems` + (r.value ? ` · value ${r.value.toPrecision(4)}` : "") + (r.failure ? ` · ${r.failure}` : "")),
-    el("div", { class: "meta" }, short(r.brief, 120)))));
+    el("div", { class: "meta" }, short(r.brief, 120)),
+    el("div", { class: "row" }, el("button", { class: "primary", type: "button", onclick: () => showRun(r.id) },
+      r.id === S?.run ? "Open steps (live)" : "Open steps and pictures")))));
+}
+$("backlive").onclick = () => showRun(null);
+function refSection(refs) {
+  const set = (r, status) => api(`/api/references/${r.id}`, { status }).then(memory);
+  return [el("h2", {}, "References (taught examples)"),
+    ...(refs.length ? refs.map((r) => el("div", { class: "card ref" },
+      el("img", { src: `/api/references/${r.id}/image?size=240`, alt: `Reference ${r.label || r.key}`, loading: "lazy" }),
+      el("div", {},
+        el("div", {}, el("span", { class: "tag " + (r.status === "approved" ? "good" : r.status === "trial" ? "warn" : "bad") }, r.status), ` ${r.key} · ${r.specimen || "any specimen"}`),
+        el("div", { class: "meta" }, `${r.size_um[0]} × ${r.size_um[1]} µm at ${r.mag ? Math.round(r.mag) + "x" : "?"} · by ${r.author} · led to a confident measurement ${r.hits}×, not ${r.misses}×`),
+        el("div", { class: "row" },
+          r.status !== "approved" ? el("button", { class: "primary", type: "button", onclick: () => set(r, "approved") }, "Approve") : null,
+          r.status !== "retired" ? el("button", { class: "quiet", type: "button", onclick: () => set(r, "retired") }, "Retire") : null))))
+      : [el("p", { class: "meta" }, "None yet. In Annotate, box the structure that holds the feature and click “Save as reference”.")])];
 }
 function samSection(sam) {
   const r = sam.readiness, seg = sam.segmenter;
@@ -306,6 +373,7 @@ function samSection(sam) {
 async function memory() {
   const m = await api("/api/memory");
   m.sam = await api("/api/models");
+  m.refs = await api("/api/references");
   const decide = (l, ok) => api(`/api/lessons/${l.id}`, { approve: ok }).then(memory);
   $("tab-memory").replaceChildren(
     el("h2", {}, "Lessons"),
@@ -316,6 +384,7 @@ async function memory() {
     ...(m.recipes.length ? m.recipes.map((r) => el("div", { class: "card" }, el("div", {}, el("span", { class: "tag " + (r.status === "active" ? "good" : "bad") }, r.status), ` ${r.key} v${r.version} · ${r.body.specimen || "any specimen"}`),
       el("div", { class: "meta" }, `${r.stats.tries} tries · success at least ${(100 * r.stats.success_low).toFixed(0)}% · about ${r.stats.mean_time} s · from ${r.origin}`),
       el("details", {}, el("summary", {}, "Settings"), el("pre", {}, JSON.stringify(r.body, null, 1))))) : [el("p", { class: "meta" }, "No recipes yet.")]),
+    ...refSection(m.refs),
     ...samSection(m.sam),
     el("h2", {}, "Past runs remembered"),
     ...(m.episodes.length ? m.episodes.map((e) => el("div", { class: "card" }, el("div", {}, el("span", { class: "tag " + (e.outcome === "success" ? "good" : "bad") }, e.outcome), ` ${e.key} · recalled ${e.uses}×`), el("div", { class: "meta" }, e.summary))) : [el("p", { class: "meta" }, "No episodes yet.")]));
@@ -410,14 +479,17 @@ function listAnnotations() {
     return el("li", { class: "card" + (A.sel.has(a.id) ? " sel" : "") },
       el("button", { class: "pick", type: "button", "aria-pressed": String(A.sel.has(a.id)), onclick: () => toggleSel(a.id) },
         el("div", {}, el("strong", {}, `${i + 1}  `), what),
-        el("div", { class: "meta" }, `${who} · ${a.status} · v${a.version} · ${a.kind === "points" ? `${a.geometry.filter((p) => p[2]).length} include, ${a.geometry.filter((p) => !p[2]).length} exclude` : `${Math.round(a.area)} px²`}${extra}`)),
+        el("div", { class: "meta" }, `${who} · ${a.status}${a.decided_by === "agent" && a.status !== "draft" ? " by agent" : ""} · v${a.version} · ${a.kind === "points" ? `${a.geometry.filter((p) => p[2]).length} include, ${a.geometry.filter((p) => !p[2]).length} exclude` : `${Math.round(a.area)} px²`}${extra}`)),
       el("div", { class: "row" },
         a.status !== "accepted" ? el("button", { class: "primary", type: "button", onclick: act(() => api(`/api/annotations/${a.id}/decide`, { accept: true })) }, "Accept") : null,
         a.status !== "rejected" ? el("button", { class: "quiet", type: "button", onclick: act(() => api(`/api/annotations/${a.id}/decide`, { accept: false })) }, "Reject") : null,
         a.kind !== "points" ? el("button", { type: "button", disabled: busy || !here, title: why || "Centre, zoom, focus and check the arrival",
           onclick: act(() => api("/api/go_to_roi", { annotation: a.id, fill: 0.6 }).then(() => flash("Going to the region"))) }, "Go there") : null,
         a.kind !== "points" ? el("button", { type: "button", disabled: busy || !here, title: why || "Measure only inside this region",
-          onclick: act(() => api("/api/measure", { submit: false, roi: a.id }).then(() => flash("Measuring inside the region"))) }, "Measure here") : null));
+          onclick: act(() => api("/api/measure", { submit: false, roi: a.id }).then(() => flash("Measuring inside the region"))) }, "Measure here") : null,
+        a.kind !== "points" && a.status !== "rejected" ? el("button", { type: "button", disabled: !A.run,
+          title: A.run ? "Keep this region as a taught example: later searches look for it first" : "Needs a picture from a microscope run (its pixel size)",
+          onclick: act(() => api("/api/references", { annotation: a.id, feature: a.label || null }).then(() => flash("Saved as a reference"))) }, "Save as reference") : null));
   }));
   if (!A.list.length) $("alist").append(el("li", { class: "meta" }, "Nothing yet. Draw a box, a polygon, or include/exclude points."));
   const n = [...A.sel].length;

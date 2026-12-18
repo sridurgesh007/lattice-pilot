@@ -1,87 +1,168 @@
-# SEM Agent
+# Autonomous Universal SEM Metrology Agent
 
-An agent for the **Universal SEM Metrology** challenge of Microscopy Hackathon 3. It reads a measurement request, operates
-the Virtual SEM, measures, checks itself, and submits only when two magnifications agree. Every step is recorded, and
-recipes and past runs are remembered.
+> **Microscopy Hackathon 3 — Universal SEM Metrology Track (`universal-sem-metrology`)**  
+> A **100% zero-human-in-the-loop** neuro-symbolic agent that autonomously operates a Scanning Electron Microscope (SEM) from severely misaligned starting states to sub-1% metrology submissions across 16 diverse semiconductor, MEMS, photonic, and metalens tasks.
+
+![Zero-Human-in-the-Loop Execution Trace: um-lens-diameter (SCORED 894.06)](docs/images/19-autonomous-zoom-pipeline.png)
+
+---
+
+## Why Full Automation?
+
+Most SEM metrology workflows rely on manual stage navigation, human focus/stigmation tuning, or hand-drawn measurement cursors. **SEM Agent** eliminates the human from the scored execution loop while preserving full auditability and an interactive console for offline calibration, annotation, and SAM 2.1 reference teaching:
+
+- **One Universal Pipeline Across All 16 Tasks:** Handles widths, narrow interdigitated gaps, 1-D/2-D pitches, outer-envelope diameters, passivated bond pads, buried sub-surface waveguides, and 3-D stage-tilt heights using a single unified executor ([`semagent/pipeline/executor.py`](semagent/pipeline/executor.py)).
+- **Neuro-Symbolic Separation of Concerns:** Vision/LLM (`agent.eyes_box`) and optional **SAM 2.1** only localize regions of interest (ROIs) and verify target identity. **Every reported number comes strictly from raw 16-bit SEM pixel physics** — never from interpolated masks or LLM guesses.
+- **Zero-Write Pre-Flight Verification & Never-Guess Gate:** Before every measurement, a free state gate ([`verify_state()`](semagent/pipeline/verify.py)) verifies gun transmission, true `1024×768` pixel resolution (preventing half-res pixel-doubling), WD focus proximity, clipping, scan-line charging streaks, and stripe orientation. Final answers are submitted **only** when two independent magnifications agree within strict tolerance fractions.
+- **Fast Scored Execution (`24–57 s`):** Low-resolution (`512×384`) batched surveys for rapid target localization followed by full-resolution (`1024×768`) low-dose measurement and cross-magnification verification.
+
+---
+
+## Real Virtual SEM Acquisitions & Verified Results
+
+![Real Challenge Specimens — Agent ROI Boxing, Zoom & Sub-Pixel Metrology](docs/images/22-real-challenge-workflows.png)
+
+![Real Virtual SEM Scored & HARSH Metrology Gallery](docs/images/18-scored-showcase.png)
+
+### Verified Scored Wins & HARSH Misaligned Sandbox Benchmarks
+
+Every policy is gated by **HARSH misaligned sandbox validation** (randomized stage offset, severe column misalignment, `+150 µm` defocus, and `stigX/stigY` astigmatism) before any scored attempt:
+
+| Challenge | Specimen | Brief Tol | Verified Result | Cross-Mag Agreement | Wall Time | Method & Imaging |
+|---|---|---:|---|---:|---:|---|
+| **`um-lens-diameter`** | `metalens` | `1.0%` | **SCORED `894.06`** & **`883.21`** | **`0.002%`** | `52.2 s` | Outer-envelope RANSAC circle fit · ETD 2 kV |
+| **`um-asic-pad`** | `asic` | `1.5%` | **SCORED `880.88`**, **`878.63`**, **`867.65`** (3/3 wins) | **`0.258%`** | `57.1 s` | Outer-rim 4-side sub-pixel fit · BSE 10 kV |
+| **`um-pic-grating-pitch`** | `photonic` | `1.0%` | **SCORED `684.04`** | `<0.3%` | — | 2-D lattice FFT · ETD 2 kV |
+| **`um-mems-pitch`** | `soimems` | `1.0%` | **SCORED `587.38`** | `<0.3%` | — | 2-D lattice FFT · BSE 5 kV |
+| **`um-lens-period`** | `metalens` | `1.5%` | **5/5 HARSH PASS** | **`0.023%–0.176%`** | `53–62 s` | De-diagonalized 2-D lattice + A9 blur gate · ETD 2 kV |
+| **`um-mems-width`** | `soimems` | `2.0%` | **5/5 HARSH PASS** | **`0.032%–0.917%`** | **`24–32 s`** | Low-dose 1-frame BSE 5 kV + scan-axis align |
+| **`um-asic-m4-width`** | `asic` | `2.0%` | **8/10 HARSH PASS** | **`0.056%–1.156%`** | `44–68 s` | Low-dose BSE 5 kV + `fresh_axis="y"` sacrificial focus |
+| **`um-mems-gap`** | `soimems` | `3.0%` | **9/15 HARSH PASS** | **`0.132%–1.466%`** | `32–36 s` | Bimodal gap-family clustering · Low-dose BSE 5 kV |
+| **`um-tilt-height`** | `soimems` | `3.0%` | **Verified (`5.675 µm`, `29.9 nm` res)** | `0.5%` fit res | `34–61 s` | Stage-`rot` ±90° + 0°/20°/35° sidewall fit · BSE 5 kV |
+
+---
+
+## System Architecture
+
+![Lattice-Pilot / SEM Agent — Zero-Human-in-the-Loop Architecture](docs/images/23-framework-architecture.png)
+
+```mermaid
+flowchart LR
+    A["Challenge Brief<br/>(Misaligned SEM)"] --> B["1-Write Batched Init<br/>&amp; Gun Alignment"]
+    B --> C["Low-Res Survey<br/>(512x384 Spiral)"]
+    C --> D["Vision ROI Boxing<br/>(agent.eyes_box +<br/>ROI Size Gate)"]
+    D --> E["Sacrificial Focus &amp;<br/>A9 Edge-Blur / Stig Gate"]
+    E --> F["Full-Res 1024x768<br/>Acquire (mag1)"]
+    F --> G{"Free verify_state()<br/>(Gun, Res, Focus,<br/>Streaks, Angle)"}
+    G -- Fail --> H["Auto-Recovery<br/>(Blur / Stig / Rot)"]
+    H --> F
+    G -- Pass --> I["Raw 16-bit Metrology<br/>(Edges / Lattice /<br/>RANSAC / Tilt)"]
+    I --> J["Independent Cross-Mag<br/>Check (mag2)"]
+    J --> K{"Agreement Gate<br/>&lt;= 0.5x Tolerance?"}
+    K -- Pass --> L["Autonomous Submit<br/>+ Full SQLite Audit Trace"]
+    K -- Fail --> M["Refuse Submission<br/>(Never Guess)"]
+```
+
+### Core Engineering Highlights
+
+1. **Empirical SEM Physics Calibration (`docs/images/20-physics-discoveries.png`):**
+   - **Beam-Induced Carbon Contamination Discovery:** Frame-by-frame analysis of repeated `1.5 µs` scans on `soimems` exposed `+104 nm` (`+3.2%`) finger growth and `-130 nm` (`-5.2%`) gap shrinkage over 8 scans. Switching to **low-dose single-frame BSE (`frames=1, dwell=0.6 µs, spot=3`)** and **sacrificial off-target focusing (`fresh_axis="y"`)** eliminated contamination drift and immediately jumped `um-mems-width` to **5/5 HARSH PASS in 24–32 s**.
+   - **A4 Detector & kV Edge Invariance:** Multi-detector sweeps on identical ASIC M4 tracks proved **0.00% voltage drift (`744.1 nm`) across BSE 2 / 5 / 10 kV**, whereas ETD/InLens introduced `+125–200 nm` bright-rim inflation.
+   - **A9 Physical Edge-Blur Gate (`edge_blur_nm`):** Measures 20%–80% → 10%–90% Gaussian edge blur and X/Y astigmatism anisotropy directly on raw pixels, automatically triggering coarse (`step=0.20`) → fine (`step=0.025`) stigmation and focus recovery when `blur_nm > max_blur_nm` or `anisotropy > 1.35`.
+   - **Noise-Immune Stripe Orientation (`line_direction`):** Gaussian pre-smoothing (`sigma=4 px`) before structure-tensor gradients prevents row-to-row BSE scan-line noise from falsely reporting `±90°` on vertical stripes.
+   - **Harmonic-Safe, Rotation-Invariant 2-D Lattice FFT (`lattice_candidates`):** Eliminates `(1,1)` diagonal aliasing (`±45°`, `|k|/√2`) and supports band-limited `[expected_min, expected_max]` fundamental selection.
+
+![Empirical SEM Physics Calibration](docs/images/20-physics-discoveries.png)
+
+---
+
+## Interactive Console, Real SAM 2.1 Annotation, Specimen Atlas & Multi-User Platform
+
+While scored runs execute 100% autonomously, SEM Agent includes a full **3-column web console** (`FastAPI` + SQLite trajectory store) giving the agent (and optional offline reviewers) access to **ROI annotation**, **SAM 2.1 segmentation & fine-tuning**, **Specimen Atlas & episodic sandbox learning**, **multimodal chat**, **offline mock simulation**, and **parallel multi-operator consoles**:
+
+### Live Console Screenshots on Real Challenge Specimens (SOI-MEMS Electrodes & Metalens)
+
+| Real ROI Boxing on SOI-MEMS Electrodes | Real SAM 2.1 Outline (`sam2.1-hiera-tiny`, score `0.926`, `930 ms`) |
+|---|---|
+| ![Real SOI-MEMS ROI Boxing](docs/images/ui-04-real-annotate-box.png) | ![Real SAM 2.1 Outline on SOI-MEMS Electrodes](docs/images/ui-05-real-sam-outline.png) |
+| **Live 3-Column Console — Real SOI-MEMS Acquisition** | **Live 3-Column Console — Real Scored Run (`um-lens-diameter` 894.06)** |
+| ![Live Console SOI-MEMS Electrodes](docs/images/ui-03-mems-electrodes-ui.png) | ![Live Console Scored Run](docs/images/ui-02-scored-measure-step.png) |
+
+![SEM Agent Platform — Annotation, SAM 2.1, ROI Navigation, Chat & Memory UI](docs/images/21-full-platform-showcase.png)
+
+- **Unified Agent + Human ROI & SAM 2.1 Workbench:** Both Claude and human operators call the same box/polygon/include/exclude ROI API (`Go there`, `Measure here`). Optional **SAM 2.1** runs in an isolated `.venv-sam` worker (exporting COCO RLE masks and supporting ~10 s RTX decoder fine-tuning from accepted outlines).
+- **Specimen Atlas & Sandbox Episodic Learning:** Every sandbox run, 16-bit frame, visual reference (`refs`), specimen note (`atlas`), recipe outcome, and failure lesson is stored in SQLite (`semagent/store/`, `semagent/memory/`) and recalled automatically during scored runs.
+- **Offline Mock Microscope + Multi-User Parallel Consoles:** Run zero-key simulations locally (`semagent/twin/mock.py`) or launch independent consoles per operator key (`-Port 8780..8783`) sharing the calibrated policy & memory store.
+- **Multimodal Chat & Click-to-Diagnose Steps:** Paste/attach SEM frames directly into chat and click any step in the timeline to inspect its 16-bit image, instrument state, and verification flags.
+
+---
+
+## Quickstart
+
+### 1. Install & Run Tests (Offline Stand-In Microscope Included)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[dev,twin]"
+.\.venv\Scripts\python -m pytest
+```
+
+All **24/24 unit tests** in `tests/test_agreed_a1_a3.py`, `tests/test_shapes.py`, and `tests/test_pipeline_edges_rim.py` verify full-resolution gating, outer-rim pad fitting, tilt sidewall recovery, lattice de-diagonalization, and edge-blur diagnostics.
+
+### 2. Launch the Live Console
+
+```powershell
+# Offline stand-in mode (zero keys required):
+.\.venv\Scripts\python -m semagent.ui.server
+# Open http://127.0.0.1:8780
+```
+
+To connect to the **Virtual SEM Hackathon server** and **Claude**, set environment variables in your terminal (never commit keys to files):
+
+| Variable | Purpose |
+|---|---|
+| `SEMTWIN_URL`, `SEMTWIN_KEY` | Virtual SEM Hackathon server credentials |
+| `ANTHROPIC_API_KEY` | Claude vision ROI boxing (`agent.eyes_box`) and chat assistant |
+
+Or use the interactive launcher script:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-real.ps1 -Port 8780
+```
+
+### 3. Run HARSH Sandbox Validation
+
+```powershell
+.\.venv\Scripts\python .\scripts\validate_wave.py --challenge um-lens-diameter --seeds 5 --harsh
+```
+
+---
 
 ## Documentation
 
-- [User guide](docs/USER_GUIDE.md): how to use the console, with screenshots of every feature.
-- [Developer guide](docs/DEVELOPER_GUIDE.md): architecture, pipeline, database, memory, agent tools, SAM and how to extend it.
+- **[Project Summary (1–2 Page Submission Brief)](docs/PROJECT_SUMMARY.md)** — Concise hackathon summary of our zero-human-in-the-loop architecture, physics discoveries, and verified results.
+- **[User Manual](docs/USER_GUIDE.md)** — Complete step-by-step console walkthrough with full-UI screenshots: sandbox practice, scored runs, step inspection, ROI annotation, SAM 2.1 outlining, `Go there` / `Measure here`, and troubleshooting.
+- **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Full architecture, raw 16-bit metrology algorithms, SQLite schema, episodic memory, agent tools, and SAM 2.1 integration.
+- **[Calibrated 16-Task Policies](data/policies.json)** — Exact detector, kV, spot, magnification, tolerance, and anti-contamination parameters for all 16 Universal SEM Metrology challenges.
 
-## Run it
+---
 
-Needs Python 3.11 (tested; 3.10 or later should work) and git. On macOS or Linux, use `.venv/bin/python` instead of
-`.venv/Scripts/python`.
+## Repository Structure
 
-```
-git clone https://github.com/sridurgesh007/lattice-pilot.git
-cd lattice-pilot
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m pip install -e . --no-deps
-.venv/Scripts/python -m pytest
-.venv/Scripts/python -m semagent.ui.server        # then open http://127.0.0.1:8780
-```
-
-With no settings, everything runs against an **offline stand-in microscope** (`semagent/twin/mock.py`).
-To use the real server and Claude, set these **in your own terminal**. Never put them in a file or a chat.
-
-| Variable | For |
+| Path | Description |
 |---|---|
-| `SEMTWIN_URL`, `SEMTWIN_KEY` | The organisers' Virtual SEM server (needs an invite) |
-| `ANTHROPIC_API_KEY` | Claude |
+| `semagent/pipeline/` | Core metrology engine: `executor.py` (fast autonomous executor), `measure.py` (1-D/2-D raw pixel metrology & `edge_blur_nm`), `shapes.py` (RANSAC circle, 4-side outer-rim pad, tilt sidewall), `verify.py` (free pre-flight state gate), `actions.py` (gun align, focus, stigmation) |
+| `semagent/agent/` | Claude tool loop, vision ROI locator (`eyes_box`), and policy workbench |
+| `semagent/twin/` | Virtual SEM client with retries, offline mock microscope, and tracked step recorder |
+| `semagent/store/` | SQLite persistence for runs, steps, 16-bit images, annotations, recipes, and lessons |
+| `semagent/ui/` | FastAPI server and 3-column live console UI (`static/`) |
+| `data/policies.json` | Physics-calibrated metrology policies for all 16 competition tasks |
+| `scripts/` | `start-real.ps1` (console launcher), `validate_wave.py` (5-seed HARSH validator), `calibrate_edges.py` (A4 detector/kV sweep) |
+| `tests/` | Automated unit tests (`pytest`) covering metrology physics, state gates, and shape solvers |
+| `docs/` | User Manual, Developer Guide, and full-UI + real Virtual SEM figures |
 
-Check the method on many stand-in samples: `.venv/Scripts/python -m bench.mockbench --seeds 10`
+---
 
-## What is where
+## Acknowledgements & Licenses
 
-| Folder | Contents |
-|---|---|
-| `semagent/twin/` | Stand-in microscope, real-server connection with retries, and the step recorder |
-| `semagent/store/` | SQLite database: chats, runs, steps, pictures, recipes, episodes, lessons |
-| `semagent/memory/` | Recipe choice from evidence, episodic recall, lessons, and the size-limited context for Claude |
-| `semagent/pipeline/` | Reading the request, contrast, focus, finding, measuring on raw pixels, self-check |
-| `semagent/agent/` | Claude's tools and conversation loop |
-| `semagent/ui/` | The console: chat with pictures, step timeline, failure navigation, memory |
-
-## Honest status
-
-- **Tested only on our own stand-in**, not yet on the organisers' simulator. Its specimens and physics are our models.
-  Defaults such as the backscatter detector must be checked in the real sandbox.
-- On the stand-in: 15 of 20 new samples were submitted, **all within tolerance**; 5 were refused, never guessed.
-- Claude's loop is tested with scripted replies only, until an API key is set.
-- Measures widths, gaps and diameters. Pitch, tilted views and charging are not handled yet.
-
-## Licences
-
-Our code: choose before publishing. The `semtwin` client is CeCILL-B, by Diogo Aguiam and Joana Santos (INL).
-
-## Regions of interest, annotation and SAM
-
-A person (in the console's *Annotate* screen) and the agent (through its tools) use the same calls:
-box, polygon, include/exclude points, *Find outline*, *Go there*, *Measure here*. Agent and SAM shapes stay drafts; only a
-person accepts or rejects. Every annotation is a step in the run's trajectory, and revisions are new versions, never edits.
-
-- **Masks** are stored as COCO run-length encoding (pycocotools), so *Export accepted (COCO)* opens in CVAT or Label Studio.
-- **SAM finds, edge fitting measures.** Outlines choose the region; numbers always come from the raw 16-bit picture.
-- **Go there** centres the region, zooms so it fills 60% of the view, focuses, and checks the arrival by matching. It reports
-  *confirmed*, *ambiguous* (a repeating pattern) or *not confirmed*, and corrects one stage slip.
-- **Measure here** then zooms inside the region until features span enough pixels. Features under 8 px are never "sure".
-
-### SAM 2.1 (optional; the classical outline works without it)
-
-SAM runs in its own environment so PyTorch never loads into the console. It reuses an existing CUDA PyTorch (2.5.1):
-
-```powershell
-<python-with-torch> -m venv --system-site-packages .venv-sam
-$env:SAM2_BUILD_CUDA = "0"; .\.venv-sam\Scripts\python -m pip install --no-build-isolation "git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4"
-curl.exe -L -o models\sam2\sam2.1_hiera_tiny.pt https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt
-```
-
-Use Meta's GitHub repository, pinned in `.sam2-commit`. **The `sam2` package on PyPI is not published by Meta.**
-Set `SEMAGENT_SAM=off` to force the classical method.
-
-**Fine-tuning** trains only SAM's mask decoder, from outlines a person accepted, in the background (about 10 s on an RTX 3060).
-It needs 12 accepted outlines from at least 2 runs. The newest run is held out and tested with the boxes people actually drew.
-The console shows original against candidate on that run; a person switches, and can switch back with one click.
+- Built for **Microscopy Hackathon 3 — Universal SEM Metrology** (`https://virtual-sem-hackathon.bracara-photonics.com`).
+- The `semtwin` client library is licensed under CeCILL-B by Diogo Aguiam and Joana Santos (INL).

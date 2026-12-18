@@ -3,7 +3,7 @@ import os
 import time
 
 _ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
-PREFIXES = {"run", "stp", "img", "msg", "cnv", "rec", "epi", "les", "att", "ann", "mdl"}
+PREFIXES = {"run", "stp", "img", "msg", "cnv", "rec", "epi", "les", "att", "ann", "mdl", "ref", "apv", "wfl", "trl"}
 
 
 def new_id(prefix: str) -> str:

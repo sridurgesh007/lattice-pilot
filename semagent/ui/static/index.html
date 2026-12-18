@@ -11,6 +11,8 @@
   <h1>SEM Agent</h1>
   <p id="where"></p>
   <p id="busy" role="status"></p>
+  <p id="load" class="meta" title="Free rendering slots on the organisers' server. 0 free means 'server busy' for everyone."></p>
+  <button id="stop" class="danger" type="button" hidden title="Stop after the current microscope call">Stop</button>
   <div class="view" role="group" aria-label="Display">
     <button id="theme" class="quiet" type="button" title="Dark, dim or light">Theme: dark</button>
     <button id="size" class="quiet" type="button" title="Text size">Text: normal</button>
@@ -47,6 +49,7 @@
       <div><strong id="chattitle">No chat open</strong> <span id="chatmeta" class="meta"></span></div>
       <button type="button" id="copychat" class="quiet" disabled>Copy whole chat</button>
     </div>
+    <div id="approval" class="approval" role="alert" hidden></div>
     <ol id="messages" class="pane"><li class="hint">Start a chat, or pick a challenge on the left.</li></ol>
     <div id="pending"></div>
     <form id="composer">
@@ -71,6 +74,8 @@
       <button role="tab" data-tab="memory" aria-selected="false">Memory</button>
     </div>
     <section id="tab-steps">
+      <div id="pastrun" class="row approval" hidden><span id="pastrunlabel"></span>
+        <button id="backlive" class="primary" type="button">Back to the live run</button></div>
       <div class="row">
         <label class="check"><input id="keyonly" type="checkbox" checked> Key steps</label>
         <label class="check"><input id="onlyproblems" type="checkbox"> Problems only</label>

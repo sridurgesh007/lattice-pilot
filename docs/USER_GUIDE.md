@@ -22,6 +22,7 @@ This guide shows how to use the console, the web page where all of this happens.
 12. [Comfort settings](#12-comfort-settings)
 13. [Keyboard shortcuts](#13-keyboard-shortcuts)
 14. [When something goes wrong](#14-when-something-goes-wrong)
+15. [Autonomous scored workflow & real Virtual SEM showcase](#15-autonomous-scored-workflow--real-virtual-sem-showcase)
 
 ---
 
@@ -30,7 +31,7 @@ This guide shows how to use the console, the web page where all of this happens.
 You need the project installed once (see [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md#2-install)). Then, in PowerShell:
 
 ```powershell
-cd lattice-pilot
+cd sem-metrology
 .\.venv\Scripts\python -m semagent.ui.server
 ```
 
@@ -210,14 +211,15 @@ Here a box has been drawn around the bright patterned area:
 | Solid teal | You |
 | Dashed amber | The AI agent |
 | Dotted violet | SAM, or the program |
-| Thick solid green | Accepted by a person |
+| Thick solid green | Accepted |
 
 Each shape also has a number on the picture that matches the list on the right.
 
 ### Accept or reject
 
 Shapes from the agent and from SAM are **drafts**. Click **Accept** to keep one, or **Reject** to discard it.
-**Only a person can accept or reject.**
+The agent may also accept or reject after looking; the list then says "accepted by agent". It can never change
+a decision you made.
 
 ---
 
@@ -343,7 +345,8 @@ In **Memory → SAM versions**:
 2. Click **Train a new version**. Training runs in the background, in about 10–30 seconds on a laptop GPU.
 3. When it finishes, the panel compares the original model and the new version **on a run the training never saw**.
    It reports the average overlap with your outlines and the number of poor outlines, then advises whether to switch.
-4. Click **Switch to this version** to use it, or **Switch back to original** at any time.
+4. Click **Switch to this version** to use it, or **Switch back to original** at any time. The agent may also switch,
+   but only to a version whose test recommends it.
 
 **Export accepted (COCO)** downloads your accepted outlines in COCO format, which CVAT and Label Studio can open.
 
@@ -407,3 +410,47 @@ $env:SEMTWIN_KEY = Read-Host "Paste your key"
 ```
 
 The top line then says **Real Virtual SEM server**. Each team member has their own key. Keep it to yourself.
+
+---
+
+## 15. Autonomous scored workflow & real Virtual SEM showcase
+
+For competition runs, SEM Agent executes **100% autonomously (zero-human-in-the-loop)** via `run_policy` ([`semagent/pipeline/executor.py`](../semagent/pipeline/executor.py)) using the calibrated task policies in [`data/policies.json`](../data/policies.json).
+
+![Zero-Human-in-the-Loop Execution Trace: um-lens-diameter (SCORED 894.06)](images/19-autonomous-zoom-pipeline.png)
+
+### How one autonomous scored run executes (`24–57 s`)
+
+1. **1-Write Batched Init & Gun Alignment:** Pumps/turns on beam if needed, sets detector, kV, spot, WD-referenced focus, tilt/rotation, and low-res survey mode (`512×384`) in a single write, then aligns gun transmission (`>= 0.95`).
+2. **Spiral Survey & Vision ROI Boxing (`agent.eyes_box`):** Scans a spiral of survey tiles until Claude boxes the target (or zooms iteratively into a context region). An ROI size gate (`expected_roi_m`) rejects false positives before jumping to measurement magnification.
+3. **Sacrificial Focus & A9 Physical Edge-Blur Gate:** When enabled, moves off-target along `fresh_axis` (`x` or `y`) to sweep focus and measure physical edge blur (`edge_blur_nm`). If blur or X/Y astigmatism anisotropy exceeds threshold, coarse (`0.20`) → fine (`0.025`) stigmation and focus recovery run automatically.
+4. **Free Pre-Flight Gate (`verify_state`):** Before any number is computed, checks gun transmission, true `1024×768` pixel resolution (catching pixel-doubling bugs), focus proximity to WD, clipping, charging streaks, and Gaussian-stabilized stripe orientation (`line_direction`).
+5. **Dual-Magnification Cross-Check & Never-Guess Submission:** Acquires a second independent magnification (`mag2`). The measurement is submitted **only** when both magnifications agree within `<= 0.5×`–`0.65×` of the brief tolerance, feature size meets `min_feature_px`, and the value lies inside the calibrated physical range.
+
+### Real Virtual SEM Acquisitions Across Specimen Families
+
+![Real Challenge Specimens — Agent ROI Boxing, Zoom & Sub-Pixel Metrology](images/22-real-challenge-workflows.png)
+
+![Real Virtual SEM Scored & HARSH Metrology Gallery](images/18-scored-showcase.png)
+
+### Empirical Physics Calibration Built Into the Policies
+
+![Empirical SEM Physics Calibration](images/20-physics-discoveries.png)
+
+- **Anti-Contamination Low-Dose Imaging:** High-dose multi-frame scans on `soimems` and `asic` deposit carbon contamination (`+104 nm` finger growth / `-130 nm` gap shrinkage over 8 scans). Using low-dose single-frame BSE (`frames=1, dwell=0.6 µs, spot=2–3`) eliminates drift and yields `24–32 s` scored runs.
+- **Detector & kV Invariance:** Multi-detector sweeps proved **0.00% drift across BSE 2 / 5 / 10 kV** (`744.1 nm`), whereas ETD adds `+125–200 nm` bright-rim bias.
+
+### Pre-Scored HARSH Sandbox Validation
+
+Before any scored attempt, validate every policy across 5 HARSH misaligned seeds (randomized stage offset, severe column misalignment, `+150 µm` defocus, and astigmatism):
+
+```powershell
+.\.venv\Scripts\python .\scripts\validate_wave.py --challenge um-lens-diameter --seeds 5 --harsh
+```
+
+To run multiple consoles in parallel for faster sandbox calibration (one operator key per port):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-real.ps1 -Port 8780
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-real.ps1 -Port 8781
+```

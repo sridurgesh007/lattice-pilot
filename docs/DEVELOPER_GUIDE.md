@@ -50,19 +50,13 @@ The AI agent (Claude) uses the **same functions** as the console's buttons, thro
 
 ## 2. Install
 
-You need **Python 3.11** (tested; 3.10 or later should work) and **git**.
+You need **Python 3.11** and **git**.
 
 ```powershell
-git clone https://github.com/sridurgesh007/lattice-pilot.git
-cd lattice-pilot
+cd sem-metrology
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m pip install -e . --no-deps
+.\.venv\Scripts\python -m pip install -e ".[dev,twin]"
 ```
-
-On macOS or Linux, use `.venv/bin/python` instead of `.\.venv\Scripts\python` in every command.
-
-`pip install -e ".[dev,twin]"` also works; `requirements.txt` pins the exact versions we tested.
 
 | Extra | Installs |
 |---|---|
@@ -377,16 +371,19 @@ Pictures reach Claude only when it asks for one with the `look` tool, or when a 
 | `steps` | Recorded steps, optionally problems only |
 | `candidates` | Regions that stand out in a picture |
 | `look` | A cropped 8-bit view of a picture, optionally with outlines drawn on it |
-| `annotate`, `revise_annotation`, `annotations` | Draw, correct and list shapes. The agent's shapes stay drafts. |
+| `annotate`, `revise_annotation`, `annotations` | Draw, correct and list shapes. Shapes start as drafts. |
+| `decide_annotation` | Accept or reject a shape after looking. Never overrides a person's decision. |
 | `segment` | An outline from prompts (SAM, or classical) |
 | `go_to_roi` | Centre and zoom on a region, and check the arrival |
-| `sam_status`, `request_finetune` | The outline model's state, and a request to train a new version |
+| `sam_status`, `request_finetune`, `switch_sam_version` | The outline model's state, training a new version, and switching when its held-out test recommends it |
+| `save_reference`, `references` | Keep a box as a taught example for the search, and list them |
+| `request_scored_run` | Ask for a scored run. A person must click Approve in the console. |
 | `finish` | Close the run record and write the episode |
 | `propose_lesson` | Suggest a rule, with evidence. A person approves it. |
 
 Every tool schema is **strict**, and the `Toolbox` checks the arguments exactly. Errors return as text the agent can
-act on, never as a crash. **The agent cannot accept annotations, approve lessons or switch model versions.** Only a
-person can do those.
+act on, never as a crash. **The agent cannot start a scored run, approve lessons or overrule a person's decision.** It may accept
+outlines and switch SAM versions within the guards in section 12.
 
 ---
 
@@ -461,9 +458,9 @@ The region decides *where*; the recipe still decides *how closely*.
 | Rule | Value |
 |---|---|
 | What trains | Only SAM's **mask decoder**. The picture and prompt encoders stay frozen. |
-| Training data | **Accepted** masks and polygons only. The model never learns from its own unchecked output. |
+| Training data | **Accepted** masks and polygons only, accepted by a person or by the agent after looking. Each training run reports how many the agent accepted. |
 | Needed before training | 12 accepted outlines from at least 2 runs |
-| Test set | The newest run is held out, never trained on |
+| Test set | The newest run with person-accepted outlines (else the newest run) is held out, never trained on |
 | Prompts | The boxes people actually drew (jittered by 8% in training), not perfect boxes |
 | Settings | 300 steps, AdamW, learning rate 3e-5; loss = BCE + Dice + 0.5 × quality-score error |
 | Advice to switch | Mean held-out IoU improves by at least 0.01, with no more poor outlines (IoU < 0.75) |
@@ -472,7 +469,8 @@ The region decides *where*; the recipe still decides *how closely*.
 
 - `train()` writes a dataset folder and runs `semagent.sam.train` in the SAM environment, in the background.
 - `activate(id)` switches to a version; `activate("original")` switches back.
-- **Only a person switches.** The registry never switches by itself.
+- `activate(id, by="agent")` is refused unless the version's held-out test recommends switching. Switching back to
+  `original` is always allowed. The registry never switches by itself.
 
 Versions are saved in `data/models/<id>/`, with `decoder.pt`, `report.json` and `train.log`.
 
@@ -546,7 +544,8 @@ Server options: `--port` (default 8780) and `--data` (default `data`).
 3. **SAM finds regions. Edge fitting gives the numbers.**
 4. **One set of actions** for buttons and the agent. Every instrument call is a recorded step.
 5. **Nothing is edited in place.** Steps are appended; annotations and recipes get new versions.
-6. **A person decides** what is accepted, which lessons apply and which model version is used.
+6. **A person starts scored runs and approves lessons.** The agent may accept outlines and switch SAM versions only
+   within guards, and never overrules a person.
 7. **Errors are visible:** in the steps, in the chat and at the top of the page.
 8. **Keys stay in the terminal environment.**
 

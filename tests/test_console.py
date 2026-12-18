@@ -92,3 +92,18 @@ def test_a_failing_job_is_never_silent(tmp_path):
     st = wait(w, lambda s: not s["busy"])
     assert "the stage jammed" in st["problem"]
     assert any(s["status"] == "error" and "stage jammed" in s["reason"] for s in w.get(f"/api/runs/{st['run']}/steps").json())
+
+
+def test_a_new_agent_keeps_what_was_said_earlier_in_the_chat(tmp_path):
+    first = Scripted(words("Noted: soimems, hard start."))
+    second = Scripted(words("Doing it."))
+    makers = iter([first, second])
+    c, w = web(tmp_path, lambda: next(makers))
+    cid = w.post("/api/conversations", json={"title": "t"}).json()["id"]
+    w.post(f"/api/conversations/{cid}/ask", json={"text": "Use soimems with the hard start."})
+    wait(w, lambda s: not s["busy"])
+    c._agents.clear()                                      # as after an error or a restart
+    w.post(f"/api/conversations/{cid}/ask", json={"text": "Please do the task above now."})
+    wait(w, lambda s: not s["busy"])
+    sent = second.requests[0]["messages"][0]["content"][-1]["text"]
+    assert "Use soimems with the hard start." in sent and "Noted: soimems" in sent and "do the task above" in sent

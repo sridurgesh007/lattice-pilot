@@ -62,18 +62,25 @@ class Annotations:
                                 note or f"{author} drew a {kind}", image=image)
         return self.get(aid)
 
-    def decide(self, aid: str, accept: bool, note: str = "") -> dict:
-        """A person's decision. Accepting a revision retires the version it replaces."""
+    def decide(self, aid: str, accept: bool, note: str = "", by: str = "user") -> dict:
+        """Accept or reject. A person or the agent may decide; the agent never overrides a person's decision.
+        Accepting a revision retires the version it replaces."""
+        if by not in ("user", "agent"):
+            raise ValueError("decided by user or agent")
         a = self.get(aid)
         if a["status"] not in ("draft", "rejected", "accepted"):
             raise g.ShapeError(f"this annotation is {a['status']}")
+        if by == "agent" and a.get("decided_by") == "user":
+            raise g.ShapeError("a person already decided this one; the agent cannot change it")
         with self.store.tx() as db:
-            db.execute("UPDATE annotations SET status=?, decided=? WHERE id=?", ("accepted" if accept else "rejected", time.time(), aid))
+            db.execute("UPDATE annotations SET status=?, decided=?, decided_by=? WHERE id=?",
+                       ("accepted" if accept else "rejected", time.time(), by, aid))
             if accept and a["parent"]:
                 db.execute("UPDATE annotations SET status='replaced' WHERE id=? AND status IN ('draft','accepted')", (a["parent"],))
         if a["run"]:
-            self.store.add_step(a["run"], "user", "annotate", "accept" if accept else "reject", {"annotation": aid}, None, "ok",
-                                note or ("a person accepted it" if accept else "a person rejected it"), image=a["image"])
+            who = "a person" if by == "user" else "the agent"
+            self.store.add_step(a["run"], by, "annotate", "accept" if accept else "reject", {"annotation": aid}, None, "ok",
+                                note or f"{who} {'accepted' if accept else 'rejected'} it", image=a["image"])
         return self.get(aid)
 
     def get(self, aid: str) -> dict:

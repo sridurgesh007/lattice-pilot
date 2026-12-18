@@ -125,6 +125,8 @@ CONTROLS = [  # key, kind, unit, min, max, start
     ("wd", "number", "m", 0.002, 0.03, 0.01), ("detector", "select", "", None, None, "etd"),
     ("reduced", "bool", "", None, None, False), ("rsize", "int", "%", 5, 100, 25),
     ("res", "select", "", None, None, "1024x768"), ("tvScan", "bool", "", None, None, False),
+    # Listed like the real server's, so actions can set them; the stand-in does not draw their effect.
+    ("srot", "number", "rad", -3.141592653589793, 3.141592653589793, 0.0), ("tilt", "number", "rad", 0.0, 0.7853981633974483, 0.0),
 ]
 OPTIONS = {"detector": ["etd", "bse", "inlens", "lvd"], "res": list(RES)}
 WD_MIN = 0.003

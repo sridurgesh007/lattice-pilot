@@ -10,6 +10,7 @@ import asyncio
 import base64
 import atexit
 import json
+from ..store.db import _finite
 import os
 import re
 import threading
@@ -25,6 +26,7 @@ from pydantic import BaseModel, Field
 from ..agent.loop import Agent
 from ..agent.tools import Toolbox
 from ..agent.workbench import Workbench
+from ..twin.tracked import Stopped
 from ..store.db import Store
 from ..twin.mock import MockClient
 from ..twin.remote import connect
@@ -50,7 +52,7 @@ class Console:
         self.seq += 1
 
     def _event(self, kind, data):
-        if kind in ("tool", "tool_result", "assistant_text", "run", "measured", "finished"):
+        if kind in ("tool", "tool_result", "assistant_text", "thinking", "run", "measured", "finished"):
             self.activity.append({"kind": kind, "data": data})
             self.activity = self.activity[-200:]
         self.changed()
@@ -60,11 +62,16 @@ class Console:
         if not self._job.acquire(blocking=False):
             raise HTTPException(409, "Something is already running. Wait for it to finish.")
         self.busy = label
+        self.bench.stop.clear()
         self.changed()
 
         def go():
             try:
                 work()
+            except Stopped:
+                self.problem = f"{label}: stopped by you"
+                if self.bench.conversation:
+                    self.store.message(self.bench.conversation, "system", "Stopped. Nothing more was sent to the microscope.")
             except Exception as e:
                 # Never lose an error: the run, the header and the server log all get it.
                 text = f"{label} failed: {type(e).__name__}: {getattr(e, 'detail', '') or e}"
@@ -91,6 +98,13 @@ class Console:
         agent = self._agents.get(conversation)
         if agent is None:
             agent = self._agents[conversation] = Agent(self._claude_factory(), self.box, self._event)
+            # A new agent (after a restart or an error) must not lose what was already said in this chat.
+            earlier = self.store.rows("SELECT role, text FROM messages WHERE conversation=? ORDER BY seq", conversation)[:-1]
+            earlier = [m for m in earlier if m["role"] in ("user", "assistant")][-20:]
+            if earlier:
+                lines = "\n".join(f"[{'person' if m['role'] == 'user' else 'you'}] {m['text'][:1500]}" for m in earlier)
+                text = ("Earlier in this chat (restored after a restart or error; your tool results from then are in "
+                        "the run records, see review):\n" + lines + "\n\nNew message from the person:\n" + text)
         images = []
         for a in attachments:
             row = self.store.one("SELECT path, mime FROM attachments WHERE id=?", a)
@@ -184,6 +198,17 @@ class Decide(BaseModel):
     approve: bool
 
 
+class SaveRef(BaseModel):
+    annotation: str
+    quantity: str | None = Field(None, pattern="^(width|diameter|pitch|gap)$")
+    feature: str | None = Field(None, max_length=80)
+    note: str = Field("", max_length=300)
+
+
+class RefStatus(BaseModel):
+    status: str = Field(pattern="^(approved|trial|retired)$")
+
+
 def make_app(c: Console, allowed: set[str]) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -208,8 +233,8 @@ def make_app(c: Console, allowed: set[str]) -> FastAPI:
         b = c.bench
         latest = c.store.one("SELECT id FROM images WHERE run=? ORDER BY created DESC LIMIT 1", b.run) if b.run else None
         return {"seq": c.seq, "busy": c.busy, "problem": c.problem, "live": c.live, "claude": c._claude_factory is not None, "run": b.run,
-                "latest_image": latest["id"] if latest else None,
-                "conversation": b.conversation, "activity": c.activity[-40:]}
+                "latest_image": latest["id"] if latest else None, "pending": b.pending,
+                "conversation": b.conversation, "activity": _finite(c.activity[-40:])}
 
     @app.get("/api/conversations")
     def conversations():
@@ -332,7 +357,7 @@ def make_app(c: Console, allowed: set[str]) -> FastAPI:
     @app.post("/api/annotations/{aid}/decide")
     def judge(aid: str, j: Judge):
         try:
-            return c.bench.ann.summary(c.bench.ann.decide(aid, j.accept))
+            return c.bench.decide(aid, j.accept, "", by="user")
         except ValueError as e:
             shape_error(e)
 
@@ -348,6 +373,200 @@ def make_app(c: Console, allowed: set[str]) -> FastAPI:
         if not c.bench.run:
             raise HTTPException(409, "Open a sandbox or a challenge first.")
         c.start("Going to the region", lambda: c.bench.go_to_roi(g.annotation, g.fill, "a person asked to go there", "user"))
+
+    @app.post("/api/references")
+    def save_ref(r: SaveRef):
+        try:
+            out = c.bench.save_reference(r.annotation, r.quantity, r.feature, r.note or "saved by a person", author="user")
+        except ValueError as e:
+            shape_error(e)
+        c.changed()
+        return out
+
+    @app.get("/api/references")
+    def refs():
+        return c.bench.references()
+
+    @app.get("/api/references/{rid}/image")
+    def ref_image(rid: str, size: int = 320):
+        try:
+            r = c.bench.refs.get(rid)
+        except ValueError:
+            raise HTTPException(404, "No such reference.")
+        return Response(_view(cv2.imread(r["path"], cv2.IMREAD_UNCHANGED), max(64, min(size, 1024))), media_type="image/png")
+
+    @app.post("/api/references/{rid}")
+    def ref_status(rid: str, r: RefStatus):
+        try:
+            out = c.bench.refs.set_status(rid, r.status)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        c.changed()
+        return out
+
+    @app.post("/api/approvals/{aid}")
+    def approve(aid: str, d: Decide):
+        p = c.bench.pending
+        if not p or p["id"] != aid:
+            raise HTTPException(409, "That request is no longer waiting.")
+        c.start("Starting the scored run" if d.approve else "Declining", lambda: c.bench.decide_challenge(aid, d.approve))
+
+    @app.get("/api/instrument")
+    def instrument():
+        """The open session's controls (with ranges), actions and readouts, as the server reports them."""
+        s = c.bench.session
+        if s is None:
+            raise HTTPException(409, "Open a sandbox or a challenge first.")
+        return {"schema": s.s.schema(), "values": s.get(), "readouts": s.readouts()}
+
+    @app.post("/api/instrument")
+    def instrument_do(d: dict):
+        """Direct control, recorded as steps: {"set": {...}}, {"act": name}, {"wait": s}, {"acquire": role}."""
+        s = c.bench.session
+        if s is None:
+            raise HTTPException(409, "Open a sandbox or a challenge first.")
+        out = {}
+        try:
+            if d.get("set"):
+                s.set(**d["set"], _reason=d.get("reason", "set from the console"))
+            if d.get("act"):
+                s.act(d["act"], _reason=d.get("reason", "action from the console"))
+            if d.get("wait"):
+                s.wait(float(d["wait"]), _reason="wait")
+            if d.get("acquire"):
+                s.acquire(d["acquire"], _reason=d.get("reason", "picture from the console"))
+                out["image"] = s.last_image
+        except Exception as e:
+            raise HTTPException(422, f"{type(e).__name__}: {getattr(e, 'detail', '') or e}")
+        c.changed()
+        out["readouts"] = s.readouts()
+        return out
+
+    status_cache = {"t": 0.0, "v": None}
+
+    @app.get("/api/server_status")
+    def server_status():
+        """The organisers' public load figures (pages free of total), refreshed at most every 5 s."""
+        import time as _t
+        url = os.environ.get("SEMTWIN_URL")
+        if not url:
+            return {"live": False}
+        if _t.time() - status_cache["t"] > 5:
+            try:
+                import httpx
+                status_cache["v"] = httpx.get(url.rstrip("/") + "/v1/status", timeout=5).json()
+            except Exception as e:
+                status_cache["v"] = {"error": type(e).__name__}
+            status_cache["t"] = _t.time()
+        return {"live": True, **(status_cache["v"] or {})}
+
+    @app.post("/api/tool")
+    def run_tool(d: dict):
+        """Call one of the agent's tools exactly as Claude does (same Toolbox, same checks, same records), for an agent
+        that is not the console's own Claude, e.g. a developer driving the framework by hand. Runs as a console job."""
+        name, args = d.get("name"), d.get("input") or {}
+        result = {}
+
+        def work():
+            answer, png = c.box.call(name, args)
+            result["answer"], result["image"] = answer, bool(png)
+            c.activity.append({"kind": "tool", "data": {"name": name, "input": args}})
+            c.activity.append({"kind": "tool_result", "data": {"name": name, "answer": answer}})
+        if not c._job.acquire(blocking=False):
+            raise HTTPException(409, "Something is already running. Wait for it to finish.")
+        c._job.release()
+        c.start(f"External agent: {name}", work)
+        while c.busy:
+            import time as _t
+            _t.sleep(0.2)
+        return result
+
+    @app.post("/api/stop")
+    def stop():
+        """Stop the running job after the current instrument call. The agent stops before its next step."""
+        c.bench.stop.set()
+        c.changed()
+        return {"stopping": bool(c.busy)}
+
+    @app.get("/api/sessions")
+    def my_sessions():
+        """This operator's open sessions on the server (sandboxes and runs), to find a stuck one."""
+        if not hasattr(c.client, "sessions"):
+            return []
+        return [{"id": x.id, "challenge": x.challenge} for x in c.client.sessions()]
+
+    @app.post("/api/sessions/close_sandboxes")
+    def close_sandboxes():
+        """Close this operator's sandboxes (never a scored run), e.g. one left stuck after a server failure."""
+        closed, failed = [], []
+        for x in (c.client.sessions() if hasattr(c.client, "sessions") else []):
+            if x.challenge:
+                continue
+            try:
+                x.close()
+                closed.append(x.id)
+            except Exception as e:
+                failed.append({"id": x.id, "error": f"{type(e).__name__}: {e}"})
+        if c.bench.session is not None and c.bench.session.challenge is None:
+            c.bench.session = None
+        return {"closed": closed, "failed": failed}
+
+    @app.post("/api/sessions/submit_open")
+    def submit_open(body: dict):
+        """Answer a scored run that is already open (e.g. left from an earlier program run). Needs the challenge id,
+        the value in SI units and confirm == "submit <challenge>", so it cannot fire by accident. One attempt."""
+        ch, value = body.get("challenge"), body.get("value")
+        if body.get("confirm") != f"submit {ch}" or not isinstance(value, (int, float)):
+            raise HTTPException(400, 'needs challenge, a numeric value and confirm "submit <challenge>"')
+        open_ = [x for x in c.client.sessions() if x.challenge == ch]
+        if not open_:
+            raise HTTPException(404, f"no open scored run for {ch}")
+        verdict = open_[0].submit(value=float(value))
+        c.store.add_step(c.bench.run, "user", "submit", "submit_open", {"challenge": ch, "value": value}, verdict, "ok",
+                         "answer to an open scored run, approved by the person") if c.bench.run else None
+        return verdict
+
+    @app.get("/api/cards")
+    def cards():
+        """Every challenge's workflow card: latest version and status, with its last trials."""
+        L = c.bench.ledger
+        out = []
+        for row in L.challenges():
+            card = L.card(row["challenge"])
+            ts = L.trials(row["challenge"], 5)
+            out.append({"challenge": row["challenge"], "version": row["version"], "status": card.get("status"),
+                        "quantity": card["spec"].get("quantity"), "feature": card["spec"].get("feature"),
+                        "trials": [{"mode": t["mode"], "value": t["value"], "confident": bool(t["confident"]),
+                                    "correct": t["correct"], "cause": t["cause"], "our_side_s": t["our_side_s"]} for t in ts]})
+        return out
+
+    @app.get("/api/cards/{challenge}")
+    def card(challenge: str):
+        return c.bench.ledger.summary(challenge)
+
+    @app.post("/api/restart")
+    def restart():
+        """Reload the code without asking for keys again: the start script runs the console again when it exits with 3.
+        Refused while a job runs or during a scored run."""
+        if c.busy:
+            raise HTTPException(409, "Wait for the current job to finish.")
+        if c.bench.session is not None and c.bench.session.challenge is not None:
+            try:                                   # a scored run that the server has already ended does not block
+                st = c.bench.session.state()
+                run = st.get("run") or {}
+                status = run.get("status", "open")
+                used = run.get("budget_used") or st.get("budget_used") or {}
+                lim = run.get("budget") or st.get("budget") or {}
+                if status == "open" and lim and used and (
+                        (lim.get("actions") and used.get("actions", 0) >= lim["actions"] - 6)
+                        or (lim.get("time") and used.get("time", 0) >= lim["time"])):
+                    status = "spent"               # out of writes or time: it can never give an answer
+            except Exception:
+                status = "closed"
+            if status == "open":
+                raise HTTPException(409, "A scored run is open: finish it before restarting.")
+        threading.Timer(0.5, lambda: os._exit(3)).start()
+        return {"restarting": True}
 
     @app.get("/api/coco")
     def coco():
@@ -452,6 +671,7 @@ def main():
     except ImportError:
         pass
     console = Console(Store(o.data), connect(), factory)
+    console.bench.claude_factory = factory          # the eyes inside compiled card runs
     atexit.register(console.bench.seg.worker.stop)
     print(f"Open http://127.0.0.1:{o.port}  ({'real server' if console.live else 'offline stand-in'}, "
           f"Claude {'connected' if factory else 'not connected'})", flush=True)

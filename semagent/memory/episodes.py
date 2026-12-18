@@ -102,10 +102,35 @@ class Memory:
             db.execute("UPDATE lessons SET status=? WHERE id=? AND status='proposed'", ("approved" if approve else "rejected", lesson))
 
     def lesson_result(self, lesson: str, helped: bool) -> None:
+        """Every run that was shown a lesson tests it. A proposed lesson that keeps working becomes verified; one that
+        keeps failing is dropped; a verified one that starts failing is switched off."""
         col = "helped" if helped else "failed"
         with self.store.tx() as db:
             db.execute(f"UPDATE lessons SET {col}={col}+1 WHERE id=?", (lesson,))
+            db.execute("UPDATE lessons SET status='approved' WHERE id=? AND status='proposed' AND helped>=2 AND helped>failed", (lesson,))
+            db.execute("UPDATE lessons SET status='rejected' WHERE id=? AND status='proposed' AND failed>=3 AND failed>2*helped", (lesson,))
             db.execute("UPDATE lessons SET status='switched_off' WHERE id=? AND status='approved' AND failed>=2 AND failed>helped", (lesson,))
+
+    def lessons_for(self, key: str, specimen: str | None, k: int = 6) -> list[dict]:
+        """Lessons for this task or specimen: approved ones first, then proposed ones marked unverified (a proposal
+        nobody has reviewed is still evidence from a real run; it must reach the next run)."""
+        feature = key.split(":", 1)[-1]
+        rows = self.store.rows(
+            "SELECT id, key, text, status, helped, failed FROM lessons WHERE status IN ('approved','proposed') AND "
+            "(key=? OR key='*' OR key LIKE ? OR text LIKE ?) ORDER BY (status='approved') DESC, helped - failed DESC, "
+            "created DESC LIMIT ?", key, f"%{feature}%", f"%{specimen or '@@'}%", k)
+        return [{"id": r["id"], "text": r["text"], "verified": r["status"] == "approved",
+                 "helped": r["helped"], "failed": r["failed"]} for r in rows]
+
+    def past_runs(self, challenge: str | None, specimen: str | None, key: str | None, k: int = 4) -> list[dict]:
+        """Earlier runs of the same challenge, or the same task on the same specimen: failures first, newest first."""
+        rows = self.store.rows(
+            "SELECT e.summary, e.outcome, e.failure, r.kind, r.challenge, r.id run FROM episodes e JOIN runs r ON r.id=e.run "
+            "WHERE (r.challenge IS NOT NULL AND r.challenge=?) OR (e.specimen=? AND e.key=?) "
+            "ORDER BY (r.challenge=?) DESC, (e.outcome='failure') DESC, e.created DESC LIMIT ?",
+            challenge or "@@", specimen or "@@", key or "@@", challenge or "@@", k)
+        return [{"run": r["run"], "kind": r["kind"], "outcome": r["outcome"], "failure": r["failure"],
+                 "summary": r["summary"]} for r in rows]
 
     def lessons(self, key: str) -> list[dict]:
         return self.store.rows("SELECT id, text, helped, failed FROM lessons WHERE status='approved' AND (key=? OR key='*') "

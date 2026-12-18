@@ -173,3 +173,12 @@ label.button-like { display: flex; justify-content: center; align-items: center;
   border: 1px solid var(--line); background: var(--raised); cursor: pointer; } label.button-like:hover { border-color: var(--accent); }
 label.button-like input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 label.button-like:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.approval { margin: 8px 0; padding: 12px 14px; border: 2px solid var(--warn, #c9a227); border-radius: 10px; display: grid; gap: 6px; }
+.card.ref { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: start; }
+.card.ref img { width: 120px; height: auto; border-radius: 6px; }
+
+button.danger { background: var(--bad); color: var(--mark-text); border-color: var(--bad); font-weight: 600; }
+
+.actline summary { cursor: pointer; }
+.actline pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; margin: 4px 0 8px; font-size: .9em; }

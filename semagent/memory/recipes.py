@@ -30,11 +30,21 @@ ALLOWED_SETUP = {"hv", "spot", "dwell", "detector", "contrast", "brightness", "r
 
 DEFAULT = {
     "setup": {"hv": 5000, "spot": 3, "dwell": 1e-6, "detector": "bse"},   # BSE: material contrast without edge glow. Check in the sandbox.
-    "search": {"survey_mag": 100, "survey_detector": "bse", "rows": 3, "finder": "classical", "text": None},
-    "focus": {"method": "sweep", "rsize": 25, "n": 7, "coarse_step": 2e-4, "fine_step": 2e-5},
+    "search": {"survey_mag": 100, "survey_detector": "bse", "rows": 3, "finder": "classical", "text": None, "spiral_rings": 1,
+               "after_reference": "handoff", "mode": "auto"},   # mode agent: after the corrections, the agent chooses the region
+    # frame: how sweep pictures are taken. "reduced" = a reduced-area box of the full scan (the default);
+    # "small" = the whole field at a low scan resolution (256x192). An experiment, switched per recipe.
+    "focus": {"method": "sweep", "rsize": 25, "n": 5, "coarse_step": 6e-5, "fine_step": 2e-5, "frame": "small",
+              "fine_n": 5},
     "stig": {"method": "none"},
-    "measure": {"method": "auto", "px_per_feature": 120, "frames": 1, "dwell": 2e-6, "features_min": 3},
-    "check": {"second_mag_ratio": 0.6, "max_disagreement": 0.3},
+    # General corrections, each switched on or off by the recipe (the agent decides per task):
+    "prepare": {"align_gun": True, "beam_shift": True, "unrotate": True, "level": True, "straighten": True, "stigmate": True,
+                "calibrate_motion": False, "contrast": True},
+    # Interleaved parts (comb fingers): how much of the view the structure fills, and which set to measure.
+    "parts": {"fill": 0.8, "group": "moving", "fast_axis": False, "gap_close": True, "gap_px": 50},
+    "measure": {"method": "auto", "px_per_feature": 120, "frames": 2, "dwell": 2e-6, "features_min": 3,
+                "min_mag": None},
+    "check": {"second_mag_ratio": 0.8, "max_disagreement": 0.3, "fresh_patch": False},
 }
 
 

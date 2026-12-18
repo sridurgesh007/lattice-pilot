@@ -108,12 +108,18 @@ class Store:
         self.folder = Path(folder)
         (self.folder / "images").mkdir(parents=True, exist_ok=True)
         (self.folder / "uploads").mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.folder / "semagent.sqlite", check_same_thread=False, isolation_level=None)
+        # timeout: two consoles (two operators) may share this file; a writer waits for the other instead of failing
+        self._db = sqlite3.connect(self.folder / "semagent.sqlite", check_same_thread=False, isolation_level=None,
+                                   timeout=15)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(SCHEMA)
         self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA busy_timeout=15000")
         self._lock = threading.RLock()
         self.on_change = None        # the console sets this to show new steps and messages live
+        for table, col in (("annotations", "decided_by"), ("models", "decided_by")):      # added later: older databases lack them
+            if col not in {r[1] for r in self._db.execute(f"PRAGMA table_info({table})")}:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
 
     @contextmanager
     def tx(self):
