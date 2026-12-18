@@ -14,6 +14,12 @@
   <p id="load" class="meta" title="Free rendering slots on the organisers' server. 0 free means 'server busy' for everyone."></p>
   <button id="stop" class="danger" type="button" hidden title="Stop after the current microscope call">Stop</button>
   <div class="view" role="group" aria-label="Display">
+    <select id="operator" class="quiet" aria-label="Multi-user operator console" title="Switch between parallel multi-operator consoles (one Virtual SEM key per port)">
+      <option value="8780">Operator: Sridurgesh (8780)</option>
+      <option value="8781">Operator: Haipei (8781)</option>
+      <option value="8782">Operator: Slot 3 (8782)</option>
+      <option value="8783">Operator: Slot 4 (8783)</option>
+    </select>
     <button id="theme" class="quiet" type="button" title="Dark, dim or light">Theme: dark</button>
     <button id="size" class="quiet" type="button" title="Text size">Text: normal</button>
   </div>
@@ -24,6 +30,7 @@
     <ul id="chats"></ul>
     <h2>Microscope</h2>
     <div class="stack">
+      <button id="startdemo" class="primary wide" type="button" title="One-click autonomous sandbox workflow: open specimen, survey, ROI, measure & verify">Start Autonomous Demo</button>
       <select id="challenge" aria-label="Challenge"></select>
       <button id="openscored" class="wide">Start scored run</button>
       <details open>

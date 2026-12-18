@@ -602,3 +602,37 @@ const ev = new EventSource("/api/events");
 ev.onmessage = refresh;
 ev.onerror = () => flash("Lost contact with the console. Retrying …");
 challenges();
+
+/* ---------- multi-user operator switcher & 1-click autonomous demo ---------- */
+const opSel = $("operator");
+if (opSel) {
+  const curPort = window.location.port || "8780";
+  if ([...opSel.options].some(o => o.value === curPort)) opSel.value = curPort;
+  opSel.onchange = () => {
+    const p = opSel.value;
+    if (p && p !== curPort) window.location.href = `${window.location.protocol}//${window.location.hostname}:${p}/`;
+  };
+}
+const demoBtn = $("startdemo");
+if (demoBtn) {
+  demoBtn.onclick = async () => {
+    try {
+      demoBtn.disabled = true;
+      const spec = $("specimen")?.value || "mems";
+      const seed = Number($("seed")?.value || 7);
+      const brief = $("sbrief")?.value || "Measure the width of the electrodes.";
+      await api("/api/open", { method: "POST", body: JSON.stringify({ kind: "sandbox", specimen: spec, seed, brief }) });
+      // Wait for async open to finish
+      for (let i = 0; i < 60; i++) {
+        await new Promise(r => setTimeout(r, 400));
+        const st = await api("/api/state");
+        if (st && !st.busy && st.run) break;
+      }
+      await api("/api/measure", { method: "POST", body: JSON.stringify({ submit: false }) });
+    } catch (e) {
+      flash(`Demo run error: ${e.message || e}`);
+    } finally {
+      demoBtn.disabled = false;
+    }
+  };
+}
