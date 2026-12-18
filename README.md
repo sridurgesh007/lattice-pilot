@@ -80,13 +80,13 @@ flowchart LR
 
 While scored runs execute 100% autonomously, SEM Agent includes a full **3-column web console** (`FastAPI` + SQLite trajectory store) giving the agent (and optional offline reviewers) access to **ROI annotation**, **SAM 2.1 segmentation & fine-tuning**, **Specimen Atlas & episodic sandbox learning**, **multimodal chat**, **offline mock simulation**, and **parallel multi-operator consoles**:
 
-### Live Console Screenshots on Real Challenge Specimens (SOI-MEMS Electrodes & Metalens)
+### Live Virtual SEM Console — Real SAM 2.1, Agent ROI Boxing & Autonomous Reasoning
 
-| Real ROI Boxing on SOI-MEMS Electrodes | Real SAM 2.1 Outline (`sam2.1-hiera-tiny`, score `0.926`, `930 ms`) |
+| Live SAM 2.1 Multi-Proposals + Accepted Mask (`0.965`) | Live Agent-Authored ROI Box + `Save as reference` |
 |---|---|
-| ![Real SOI-MEMS ROI Boxing](docs/images/ui-04-real-annotate-box.png) | ![Real SAM 2.1 Outline on SOI-MEMS Electrodes](docs/images/ui-05-real-sam-outline.png) |
-| **Live 3-Column Console — Real SOI-MEMS Acquisition** | **Live 3-Column Console — Real Scored Run (`um-lens-diameter` 894.06)** |
-| ![Live Console SOI-MEMS Electrodes](docs/images/ui-03-mems-electrodes-ui.png) | ![Live Console Scored Run](docs/images/ui-02-scored-measure-step.png) |
+| ![Live SAM 2.1 Multi-Proposals on SOI-MEMS](docs/images/live-01-sam-multi-proposals.jpg) | ![Live Agent ROI Box on SOI-MEMS Comb](docs/images/live-02-agent-roi-box.jpg) |
+| **Live 3-Column Console — Claude Reasoning & `go_to_roi`** | **Real SAM 2.1 Fine Outline on Zoomed Comb (`0.926`, `930 ms`)** |
+| ![Live Claude Reasoning & Step Trace](docs/images/live-03-claude-live-chat-and-steps.jpg) | ![Real SAM 2.1 Outline on SOI-MEMS Electrodes](docs/images/ui-05-real-sam-outline.png) |
 
 ![SEM Agent Platform — Annotation, SAM 2.1, ROI Navigation, Chat & Memory UI](docs/images/21-full-platform-showcase.png)
 
