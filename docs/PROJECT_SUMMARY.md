@@ -3,7 +3,8 @@
 **Competition:** Microscopy Hackathon 3 — *Universal SEM Metrology* (`universal-sem-metrology`, 16 Challenges)  
 **Core Model:** **Claude Opus 5.5** (Autonomous Vision ROI Boxing, Reasoning, Policy Authoring & Recovery)  
 **Leaderboard Standing:** **`#6 Lattice_Pilot_sem` (`3,046.4`)** & **`#7 Lattice_Pilot_sem_2` (`867.6`)** *(both entries belong to our single team; split across two operator keys due to API key issues during the event)*  
-**Public Repository:** `https://github.com/sridurgesh007/lattice-pilot`
+**Public Repository:** `https://github.com/sridurgesh007/lattice-pilot`  
+**Demo Video (YouTube):** `https://www.youtube.com/watch?v=5nNveHaSync`
 
 ---
 

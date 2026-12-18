@@ -1,7 +1,8 @@
 # Autonomous Universal SEM Metrology Agent
 
 > **Microscopy Hackathon 3 — Universal SEM Metrology Track (`universal-sem-metrology`)**  
-> **Powered by Claude Opus** · A **100% zero-human-in-the-loop** neuro-symbolic agent that autonomously operates a Scanning Electron Microscope (SEM) from severely misaligned starting states to sub-1% metrology submissions across 16 diverse semiconductor, MEMS, photonic, and metalens tasks.
+> **Powered by Claude Opus 5.5** · A **100% zero-human-in-the-loop** neuro-symbolic SEM agent that autonomously recovers severely misaligned microscopes and delivers sub-1% metrology across 16 semiconductor, SOI-MEMS, photonic, and metalens tasks (`24–57 s` runs). Built with a **versioned recipe workflow**, **SQLite trajectory & failure-to-lesson memory**, **Specimen Atlas & visual reference recall**, **isolated SAM 2.1 ROI segmentation & GPU fine-tuning**, and **dual-magnification never-guess verification** (**#6 `3,046.4`** & **#7 `867.6`** on the live leaderboard).  
+> **Demo Video (YouTube):** https://www.youtube.com/watch?v=5nNveHaSync
 
 ![Zero-Human-in-the-Loop Execution Trace: um-lens-diameter (SCORED 894.06)](docs/images/19-autonomous-zoom-pipeline.png)
 
