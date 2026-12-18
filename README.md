@@ -1,7 +1,7 @@
 # Autonomous Universal SEM Metrology Agent
 
 > **Microscopy Hackathon 3 — Universal SEM Metrology Track (`universal-sem-metrology`)**  
-> A **100% zero-human-in-the-loop** neuro-symbolic agent that autonomously operates a Scanning Electron Microscope (SEM) from severely misaligned starting states to sub-1% metrology submissions across 16 diverse semiconductor, MEMS, photonic, and metalens tasks.
+> **Powered by Claude Opus** · A **100% zero-human-in-the-loop** neuro-symbolic agent that autonomously operates a Scanning Electron Microscope (SEM) from severely misaligned starting states to sub-1% metrology submissions across 16 diverse semiconductor, MEMS, photonic, and metalens tasks.
 
 ![Zero-Human-in-the-Loop Execution Trace: um-lens-diameter (SCORED 894.06)](docs/images/19-autonomous-zoom-pipeline.png)
 
@@ -24,7 +24,11 @@ Most SEM metrology workflows rely on manual stage navigation, human focus/stigma
 
 ![Real Virtual SEM Scored & HARSH Metrology Gallery](docs/images/18-scored-showcase.png)
 
-### Verified Scored Wins & HARSH Misaligned Sandbox Benchmarks
+### Verified Scored Wins, Leaderboard Standing & HARSH Sandbox Benchmarks
+
+![Universal SEM Metrology Leaderboard — Lattice_Pilot_sem (#6, 3046.4) & Lattice_Pilot_sem_2 (#7, 867.6)](docs/images/leaderboard-standing.png)
+
+> **Leaderboard & Team Note:** Both **`#6 Lattice_Pilot_sem` (`3,046.4`)** and **`#7 Lattice_Pilot_sem_2` (`867.6`)** belong to our single team — we operated across both team accounts due to API key authentication issues during the competition. All autonomous vision ROI boxing (`agent.eyes_box`), reasoning, policy authoring, and recovery workflows are **powered by Claude Opus**.
 
 Every policy is gated by **HARSH misaligned sandbox validation** (randomized stage offset, severe column misalignment, `+150 µm` defocus, and `stigX/stigY` astigmatism) before any scored attempt:
 

@@ -1,7 +1,8 @@
 # Project Summary — Autonomous Universal SEM Metrology Agent
 
 **Competition:** Microscopy Hackathon 3 — *Universal SEM Metrology* (`universal-sem-metrology`)  
-**Approach:** 100% Zero-Human-in-the-Loop Neuro-Symbolic SEM Agent with SAM 2.1, ROI Annotation, Specimen Atlas, Episodic Sandbox Learning, and Multi-Operator Consoles
+**Leaderboard Standing:** **`#6 Lattice_Pilot_sem` (`3,046.4`)** & **`#7 Lattice_Pilot_sem_2` (`867.6`)** *(both entries belong to our single team; split across two keys due to API key issues during the hackathon)*  
+**Approach:** **Powered by Claude Opus** — 100% Zero-Human-in-the-Loop Neuro-Symbolic SEM Agent with SAM 2.1, ROI Annotation, Specimen Atlas, Episodic Sandbox Learning, and Multi-Operator Consoles
 
 ---
 
