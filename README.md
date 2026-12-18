@@ -51,21 +51,65 @@ Every policy is gated by **HARSH misaligned sandbox validation** (randomized sta
 ![Lattice-Pilot / SEM Agent — Zero-Human-in-the-Loop Architecture](docs/images/23-framework-architecture.png)
 
 ```mermaid
-flowchart LR
-    A["Challenge Brief<br/>(Misaligned SEM)"] --> B["1-Write Batched Init<br/>&amp; Gun Alignment"]
-    B --> C["Low-Res Survey<br/>(512x384 Spiral)"]
-    C --> D["Vision ROI Boxing<br/>(agent.eyes_box +<br/>ROI Size Gate)"]
-    D --> E["Sacrificial Focus &amp;<br/>A9 Edge-Blur / Stig Gate"]
-    E --> F["Full-Res 1024x768<br/>Acquire (mag1)"]
-    F --> G{"Free verify_state()<br/>(Gun, Res, Focus,<br/>Streaks, Angle)"}
-    G -- Fail --> H["Auto-Recovery<br/>(Blur / Stig / Rot)"]
-    H --> F
-    G -- Pass --> I["Raw 16-bit Metrology<br/>(Edges / Lattice /<br/>RANSAC / Tilt)"]
-    I --> J["Independent Cross-Mag<br/>Check (mag2)"]
-    J --> K{"Agreement Gate<br/>&lt;= 0.5x Tolerance?"}
-    K -- Pass --> L["Autonomous Submit<br/>+ Full SQLite Audit Trace"]
-    K -- Fail --> M["Refuse Submission<br/>(Never Guess)"]
+flowchart TD
+    subgraph EXEC["1. Zero-Human-in-the-Loop Autonomous Execution (24-57 s)"]
+        A["Challenge Brief<br/>(Misaligned SEM)"] --> B["1-Write Batched Init<br/>&amp; Gun Alignment"]
+        B --> C["Low-Res Spiral Survey<br/>(512x384)"]
+        C --> D["Claude Opus 5.5 Vision<br/>(agent.eyes_box + ROI Gate)"]
+        D --> E["Sacrificial Focus &amp;<br/>A9 Edge-Blur / Stig Gate"]
+        E --> F["Full-Res 1024x768<br/>Acquire (mag1)"]
+        F --> G{"Free verify_state()<br/>(Gun, Res, Focus,<br/>Streaks, Angle)"}
+        G -- Fail --> H["Bounded Auto-Recovery<br/>(Blur / Stig / +90 deg)"]
+        H --> F
+        G -- Pass --> I["Raw 16-bit Metrology<br/>(Edges / Lattice / RANSAC / Tilt)"]
+        I --> J["Independent Cross-Mag<br/>Check (mag2)"]
+        J --> K{"Agreement Gate<br/>&lt;= 0.5x Tolerance?"}
+        K -- Pass --> L["Autonomous Submit"]
+        K -- Fail --> M["Refuse Submission<br/>(Never Guess)"]
+    end
+
+    subgraph PERC["2. Unified ROI Annotation &amp; SAM 2.1 Fine-Tuning Loop"]
+        R1["Unified ROI Engine<br/>(Box, Polygon, +/- Points,<br/>Go There, Measure Here)"] --> R2["Isolated SAM 2.1 Worker<br/>(.venv-sam, COCO RLE)"]
+        R2 --> R3["SAM Decoder Fine-Tuning<br/>(10 s RTX, Held-Out Eval)"]
+        R3 -- "Promoted Checkpoint" --> R2
+    end
+
+    subgraph MEM["3. SQLite Trajectory Logs, Recipe Workflow, Atlas &amp; Reference Memory"]
+        DB["SQLite Trajectory Store<br/>(runs, steps, 16-bit images,<br/>instrument writes, flags)"]
+        REC["Versioned Recipe Workflow<br/>(recipes + recipe_outcomes,<br/>v1 -&gt; v2 evidence ranking)"]
+        REF["Visual Reference Library<br/>&amp; Specimen Atlas<br/>(refs, ref_uses, atlas)"]
+        EPI["Episodic Memory &amp; Lessons<br/>(episodes, lessons, trials,<br/>failure-to-fix carry-forward)"]
+        CTX["Fast Context Builder<br/>(ms retrieval for Claude Opus 5.5)"]
+        DB --> REC
+        DB --> REF
+        DB --> EPI
+        REC --> CTX
+        REF --> CTX
+        EPI --> CTX
+    end
+
+    D <--> R1
+    R1 -- "Save as Reference" --> REF
+    L -- "Log Outcome &amp; Score" --> DB
+    M -- "Log Failure &amp; Flags" --> DB
+    G -- "Log Every Step &amp; PNG" --> DB
+    CTX -- "Best Recipe + Refs + Atlas + Lessons" --> B
+    CTX -- "Visual Refs + Prior Failures" --> D
 ```
+
+### Recipe Workflow, Reference Library & SQLite Log Feedback Loop
+
+Every run—sandbox or scored—feeds a closed-loop persistent memory stored in **SQLite (`semagent/store/db.py`)** and queried in milliseconds by **`semagent/memory/context.py`** before Claude Opus 5.5 makes any decision:
+
+- **Versioned Recipe Workflow (`recipes`, `recipe_outcomes` in `semagent/memory/recipes.py`):**
+  - Each measurement strategy is stored as an immutable versioned recipe (`v1 → v2 → ...` with parent lineage and parameter fingerprint) paired with its empirical outcomes (`success`, quality `q`, `time_used`, `kind`).
+  - Before executing a task, the agent automatically selects the highest-evidence recipe (and calibrated policy in `data/policies.json`). When a sandbox or recovery run discovers a better setting (e.g., low-dose BSE 5 kV or `fresh_axis="y"`), it creates a new recipe version rather than mutating history—so regressions can always be traced and rolled back.
+- **Visual Reference Library & Specimen Atlas (`refs`, `ref_uses`, `atlas` in `semagent/memory/references.py`):**
+  - Target crops annotated in sandbox runs (by Claude Opus 5.5 or a human reviewer via **Save as reference**) are stored with physical scale (`pixel`, `mag`, `size_m`, `stage`) and tracked `hits`/`misses`.
+  - During live runs, matching references and **Specimen Atlas** priors (`soimems`, `asic`, `metalens`, `photonic` physics) are injected directly into `agent.eyes_box` so Claude immediately distinguishes true targets (e.g., comb fingers vs. shuttle plate, or specific ASIC bands M1–M4) even from severely misaligned starts.
+- **Complete Run, Step & Image Audit Logs Used by the Agent (`runs`, `steps`, `images`, `trials`, `trial_stages`):**
+  - Every instrument write, acquired 16-bit PNG, verification check, ROI box, and measurement reading is recorded as a structured step in SQLite (`TrackedSession`).
+  - Both the live UI (**Steps** / **Runs** / **Memory** tabs, `[` / `]` failure navigation) and Claude Opus 5.5 itself query past runs and failure logs (`episodes`, `lessons`) to avoid repeating prior mistakes (such as charging streaks, carbon contamination growth, or stigmator drift) on the next run.
 
 ### Core Engineering Highlights
 
