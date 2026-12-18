@@ -616,19 +616,34 @@ if (opSel) {
 const demoBtn = $("startdemo");
 if (demoBtn) {
   demoBtn.onclick = async () => {
+    const waitIdle = async (maxTicks = 180) => {
+      for (let i = 0; i < maxTicks; i++) {
+        await new Promise(r => setTimeout(r, 400));
+        const st = await api("/api/state");
+        if (st && !st.busy) return st;
+      }
+      return await api("/api/state");
+    };
     try {
       demoBtn.disabled = true;
       const spec = $("specimen")?.value || "mems";
       const seed = Number($("seed")?.value || 7);
       const brief = $("sbrief")?.value || "Measure the width of the electrodes.";
+      // 1. Open fresh sandbox session
       await api("/api/open", { method: "POST", body: JSON.stringify({ kind: "sandbox", specimen: spec, seed, brief }) });
-      // Wait for async open to finish
-      for (let i = 0; i < 60; i++) {
-        await new Promise(r => setTimeout(r, 400));
-        const st = await api("/api/state");
-        if (st && !st.busy && st.run) break;
-      }
+      await waitIdle(60);
+      // 2. Run full autonomous metrology pipeline (survey -> ROI -> focus -> dual-mag measure)
       await api("/api/measure", { method: "POST", body: JSON.stringify({ submit: false }) });
+      const stDone = await waitIdle(300);
+      // 3. Seamlessly showcase ROI annotation + SAM 2.1 outline on the acquired image in the same workflow
+      if (stDone && stDone.latest_image) {
+        await openAnnotate(stDone.latest_image);
+        await new Promise(r => setTimeout(r, 500));
+        const iw = A.img?.w || 1024, ih = A.img?.h || 768;
+        await save("box", [iw * 0.25, ih * 0.2, iw * 0.5, ih * 0.6]);
+        await new Promise(r => setTimeout(r, 400));
+        await findOutline("sam");
+      }
     } catch (e) {
       flash(`Demo run error: ${e.message || e}`);
     } finally {
